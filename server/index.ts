@@ -359,7 +359,9 @@ app.post('/api/operator/queue/:token/advance', (req, res) => {
 // BOOKING ENDPOINTS
 app.post('/api/bookings', async (req, res) => {
   const { farmerId, centreId, slotId, crop, expectedQuantity, travelMode, channel, language, phone, distanceKm } = req.body;
-  const slot = dbInMemory.slots.find((s) => s.id === slotId) || dbInMemory.slots[0];
+  const slot =
+    dbInMemory.slots.find((s) => s.id.toLowerCase() === String(slotId || '').toLowerCase()) ||
+    dbInMemory.slots[0];
   const qtl = parseFloat(expectedQuantity || '35');
   const mode = travelMode || 'bike';
   const dist = parseFloat(distanceKm || '18');

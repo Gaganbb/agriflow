@@ -241,7 +241,7 @@ export const OperatorDashboard: React.FC<OperatorDashboardProps> = ({
       streamRef.current = stream;
       setCameraActive(true);
     } catch {
-      setCameraError('Camera permission denied or no camera detected. Enter token ID manually or pick a demo token below.');
+      setCameraError('Camera permission denied or no camera detected. Enter token ID manually or select a queue token below.');
       setCameraActive(false);
     }
   };
@@ -349,7 +349,7 @@ export const OperatorDashboard: React.FC<OperatorDashboardProps> = ({
                 connectionStatus === 'LIVE' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
               }`}
             />
-            {connectionStatus === 'LIVE' ? 'REALTIME TELEPHONY SYNC' : 'LOCAL MODE'}
+            {connectionStatus === 'LIVE' ? 'LIVE SYNC' : 'LOCAL MODE'}
           </span>
 
           <button
@@ -619,17 +619,17 @@ export const OperatorDashboard: React.FC<OperatorDashboardProps> = ({
 
             <div className="space-y-1.5">
               <span className="text-[10px] font-mono text-emerald-400 uppercase block">
-                Quick-Scan Demo Tokens:
+                Active Queue Tokens:
               </span>
               <div className="flex flex-wrap gap-1.5">
-                {['AGRIFLOW-TOKEN-A124', 'AGRIFLOW-TOKEN-A121', 'AGRIFLOW-TOKEN-A122', 'AGRIFLOW-TOKEN-A155'].map((sample) => (
+                {queue.slice(0, 4).map((item) => (
                   <button
-                    key={sample}
+                    key={item.token}
                     type="button"
-                    onClick={() => processScannedToken(sample)}
+                    onClick={() => processScannedToken(`AGRIFLOW-TOKEN-${item.token}`)}
                     className="text-[11px] font-mono bg-emerald-950/80 hover:bg-emerald-900 text-emerald-200 border border-emerald-800 px-2.5 py-1 rounded-md cursor-pointer"
                   >
-                    {sample.replace('AGRIFLOW-TOKEN-', '')}
+                    {item.token}
                   </button>
                 ))}
               </div>

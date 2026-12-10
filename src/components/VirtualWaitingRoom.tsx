@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Clock, Navigation, Bike, Car, Truck, Footprints, BellRing, CheckCircle2 } from 'lucide-react';
+import { Clock, Navigation, Bike, Car, Truck, Footprints, BellRing, CheckCircle2, Download, Printer } from 'lucide-react';
+import { downloadBookingAcknowledgement, printBookingAcknowledgement } from '../utils/acknowledgementSlip';
 
 interface VirtualWaitingRoomProps {
   tokenNumber: string;
@@ -11,6 +12,10 @@ interface VirtualWaitingRoomProps {
   recommendedDeparture: string;
   processingWindow: string;
   travelMode: string;
+  crop?: string;
+  quantity?: number;
+  channel?: 'APP' | 'CALL_IVR';
+  phone?: string;
   onTravelModeChange: (mode: string) => void;
 }
 
@@ -23,9 +28,35 @@ export const VirtualWaitingRoom: React.FC<VirtualWaitingRoomProps> = ({
   recommendedDeparture = '10:12 AM',
   processingWindow = '10:58 AM – 11:20 AM',
   travelMode = 'bike',
+  crop = 'Wheat',
+  quantity = 35,
+  channel = 'APP',
+  phone,
   onTravelModeChange,
 }) => {
   const [currentMode, setCurrentMode] = useState(travelMode);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  const acknowledgementPayload = {
+    tokenNumber,
+    centreName,
+    crop,
+    quantity,
+    slotTime: processingWindow,
+    recommendedDeparture,
+    travelMode: currentMode,
+    channel,
+    phone,
+  };
+
+  const handleDownloadSlip = async () => {
+    setIsDownloading(true);
+    try {
+      await downloadBookingAcknowledgement(acknowledgementPayload);
+    } finally {
+      setIsDownloading(false);
+    }
+  };
 
   const travelModes = [
     { id: 'bike', label: 'Motorcycle', icon: Bike, timeMinutes: 25 },
@@ -65,6 +96,26 @@ export const VirtualWaitingRoom: React.FC<VirtualWaitingRoomProps> = ({
             <p className="text-xs text-emerald-300/80">
               Queue Position: <strong className="text-white font-mono text-sm">{queuePosition}</strong> of {totalWaiting} farmers ahead
             </p>
+
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 mt-4">
+              <button
+                type="button"
+                onClick={handleDownloadSlip}
+                disabled={isDownloading}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {isDownloading ? 'Generating Slip...' : 'Download Acknowledgement'}
+              </button>
+              <button
+                type="button"
+                onClick={() => printBookingAcknowledgement(acknowledgementPayload)}
+                className="bg-[#0b1311] hover:bg-emerald-950 text-emerald-200 font-semibold text-xs px-3.5 py-2 rounded-xl border border-emerald-700/70 transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print / Save PDF
+              </button>
+            </div>
           </div>
 
           <div className="bg-white p-3 rounded-2xl shadow-xl border-4 border-emerald-800 shrink-0">

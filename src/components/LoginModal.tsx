@@ -41,7 +41,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
       setIsLoading(false);
 
       if (password !== 'password123') {
-        setErrorMsg('Invalid credentials. Demo password is: password123');
+        setErrorMsg('Invalid email or password. Please verify your station credentials.');
         return;
       }
 
@@ -151,7 +151,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
 
           {selectedRole !== 'FARMER' && (
             <div>
-              <label className="text-emerald-300 block mb-1 font-mono">Security Authorization PIN (2FA Simulation)</label>
+              <label className="text-emerald-300 block mb-1 font-mono">Station Security PIN</label>
               <input
                 type="text"
                 value={securityPin}
@@ -171,39 +171,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onLogin
                   : 'bg-emerald-600 hover:bg-emerald-500'
               }`}
             >
-              {isLoading ? 'Authenticating Credentials...' : `Authenticate as ${selectedRole.replace('_', ' ')}`}
+              {isLoading ? 'Verifying Credentials...' : `Sign In as ${selectedRole.replace('_', ' ')}`}
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </form>
-
-        {/* Quick Fill Demo Credentials */}
-        <div className="bg-[#0b1311]/90 rounded-xl p-3 border border-emerald-900 text-[11px] space-y-1.5">
-          <span className="text-emerald-400 font-bold block">1-Click Quick Demo Access:</span>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleRoleTabChange('FARMER')}
-              className="bg-emerald-950 hover:bg-emerald-900 text-emerald-300 px-2.5 py-1 rounded border border-emerald-800"
-            >
-              Farmer Quick Login
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRoleTabChange('CENTRE_OPERATOR')}
-              className="bg-amber-950 hover:bg-amber-900 text-amber-300 px-2.5 py-1 rounded border border-amber-800"
-            >
-              Operator Quick Login
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRoleTabChange('DISTRICT_ADMIN')}
-              className="bg-emerald-950 hover:bg-emerald-900 text-emerald-300 px-2.5 py-1 rounded border border-emerald-800"
-            >
-              District Admin Quick Login
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

@@ -1,18 +1,17 @@
 import React from 'react';
-import { Activity, ArrowRight, Cpu, BarChart2, Navigation } from 'lucide-react';
+import { Activity, ArrowRight, Cpu, BarChart2, Navigation, Truck } from 'lucide-react';
 
 interface LandingPageProps {
   onNavigateRole: (role: 'FARMER' | 'CENTRE_OPERATOR' | 'DISTRICT_ADMIN' | 'SUPER_ADMIN') => void;
-  onOpenDemo: () => void;
 }
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRole, onOpenDemo }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRole }) => {
   return (
     <div className="space-y-16 pb-16">
       <div className="text-center space-y-6 pt-8 max-w-3xl mx-auto">
         <div className="inline-flex items-center gap-2 bg-emerald-950/80 border border-emerald-800 text-emerald-300 px-3.5 py-1.5 rounded-full text-xs font-mono font-semibold">
-          <Activity className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-          SIH Problem Statement 26032 Solution
+          <Activity className="w-3.5 h-3.5 text-emerald-400" />
+          Karnataka Agricultural Procurement Network
         </div>
 
         <h1 className="text-4xl sm:text-6xl font-black text-white font-mono tracking-tight leading-tight">
@@ -20,7 +19,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRole, onOpen
         </h1>
 
         <p className="text-lg sm:text-xl font-medium text-emerald-200">
-          "From Token-Based Procurement to Flow-Based Procurement"
+          Know When to Leave. Know When You&apos;ll Be Served.
         </p>
 
         <p className="text-sm text-emerald-300/80 max-w-2xl mx-auto leading-relaxed">
@@ -30,24 +29,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateRole, onOpen
         <div className="flex flex-wrap items-center justify-center gap-3 pt-4">
           <button
             onClick={() => onNavigateRole('FARMER')}
-            className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center gap-2 text-sm"
+            className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg shadow-emerald-950/50 transition-all flex items-center gap-2 text-sm cursor-pointer"
           >
-            Farmer Dashboard & Virtual Room
+            Farmer Portal &amp; Slot Booking
             <ArrowRight className="w-4 h-4" />
           </button>
 
           <button
-            onClick={() => onNavigateRole('DISTRICT_ADMIN')}
-            className="bg-[#12201c] hover:bg-emerald-950/80 text-emerald-200 font-bold px-6 py-3 rounded-xl border border-emerald-800 transition-all text-sm"
+            onClick={() => onNavigateRole('CENTRE_OPERATOR')}
+            className="bg-amber-600 hover:bg-amber-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg shadow-amber-950/50 transition-all text-sm flex items-center gap-2 cursor-pointer"
           >
-            District Command Centre
+            <Truck className="w-4 h-4" />
+            Operator Station Console
           </button>
 
           <button
-            onClick={onOpenDemo}
-            className="bg-amber-600 hover:bg-amber-500 text-white font-bold px-6 py-3 rounded-xl shadow-lg shadow-amber-950/50 transition-all text-sm flex items-center gap-2"
+            onClick={() => onNavigateRole('DISTRICT_ADMIN')}
+            className="bg-[#12201c] hover:bg-emerald-950/80 text-emerald-200 font-bold px-6 py-3 rounded-xl border border-emerald-800 transition-all text-sm cursor-pointer"
           >
-            Explore Live SIH Hero Demo (/demo)
+            District Command Centre
           </button>
         </div>
       </div>

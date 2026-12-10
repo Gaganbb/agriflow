@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { VirtualWaitingRoom } from '../components/VirtualWaitingRoom';
 import { CapacitySlotBooker, type BookingSuccessData } from '../components/CapacitySlotBooker';
-import { MapPin, FileText, CheckCircle2, PhoneCall } from 'lucide-react';
+import { MapPin, FileText, CheckCircle2, PhoneCall, Download } from 'lucide-react';
+import { downloadBookingAcknowledgement } from '../utils/acknowledgementSlip';
 import {
   useAgriFlowRealtime,
   type LiveCallPayload,
@@ -37,6 +38,7 @@ export const FarmerDashboard: React.FC = () => {
         channel: booking.bookingChannel === 'CALL_IVR' ? 'CALL_IVR' : 'APP',
         travelMode: booking.travelMode || 'bike',
         centreName,
+        phone: booking.callerPhone,
       });
     }
   });
@@ -48,10 +50,10 @@ export const FarmerDashboard: React.FC = () => {
   ];
 
   const mockSlots = [
-    { id: 'S1', startTime: '08:00', endTime: '09:00', maxCapacityQtl: 100, bookedCapacityQtl: 95 },
-    { id: 'S2', startTime: '09:00', endTime: '10:00', maxCapacityQtl: 100, bookedCapacityQtl: 100 },
-    { id: 'S3', startTime: '10:00', endTime: '11:00', maxCapacityQtl: 100, bookedCapacityQtl: 82 },
-    { id: 'S4', startTime: '11:00', endTime: '12:00', maxCapacityQtl: 100, bookedCapacityQtl: 40 },
+    { id: 's1', startTime: '08:00', endTime: '09:00', maxCapacityQtl: 100, bookedCapacityQtl: 95 },
+    { id: 's2', startTime: '09:00', endTime: '10:00', maxCapacityQtl: 100, bookedCapacityQtl: 100 },
+    { id: 's3', startTime: '10:00', endTime: '11:00', maxCapacityQtl: 100, bookedCapacityQtl: 82 },
+    { id: 's4', startTime: '11:00', endTime: '12:00', maxCapacityQtl: 100, bookedCapacityQtl: 40 },
   ];
 
   const timelineSteps = [
@@ -102,19 +104,41 @@ export const FarmerDashboard: React.FC = () => {
 
       {/* Top Notification Banner if newly booked */}
       {lastBookingInfo && (
-        <div className="bg-emerald-950/80 border border-emerald-500 rounded-xl p-3 text-xs text-emerald-200 flex items-center justify-between shadow-lg">
+        <div className="bg-emerald-950/80 border border-emerald-500 rounded-xl p-3 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2 shadow-lg">
           <span className="flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            Newly confirmed: <strong>Token {lastBookingInfo.tokenNumber}</strong> booked via{' '}
+            Confirmed: <strong>Token {lastBookingInfo.tokenNumber}</strong> booked via{' '}
             <strong className="text-amber-400">{lastBookingInfo.channel === 'CALL_IVR' ? 'Toll-Free Call (IVR)' : 'App'}</strong> for{' '}
             {lastBookingInfo.crop} ({lastBookingInfo.quantity} qtl).
           </span>
-          <button
-            onClick={() => setLastBookingInfo(null)}
-            className="text-emerald-400 hover:text-white text-xs font-mono ml-3"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                void downloadBookingAcknowledgement({
+                  tokenNumber: lastBookingInfo.tokenNumber,
+                  centreName: lastBookingInfo.centreName || centreName,
+                  crop: lastBookingInfo.crop,
+                  quantity: lastBookingInfo.quantity,
+                  slotTime: lastBookingInfo.slotTime,
+                  recommendedDeparture: lastBookingInfo.recommendedDeparture,
+                  travelMode: lastBookingInfo.travelMode,
+                  channel: lastBookingInfo.channel,
+                  phone: lastBookingInfo.phone,
+                })
+              }
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] px-3 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3 h-3" />
+              Acknowledgement
+            </button>
+            <button
+              onClick={() => setLastBookingInfo(null)}
+              className="text-emerald-400 hover:text-white text-xs font-mono ml-1"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
@@ -164,6 +188,10 @@ export const FarmerDashboard: React.FC = () => {
           recommendedDeparture={recommendedDeparture}
           processingWindow={processingWindow}
           travelMode={travelMode}
+          crop={lastBookingInfo?.crop || 'Wheat'}
+          quantity={lastBookingInfo?.quantity || 35}
+          channel={lastBookingInfo?.channel || 'APP'}
+          phone={lastBookingInfo?.phone}
           onTravelModeChange={setTravelMode}
         />
       )}
