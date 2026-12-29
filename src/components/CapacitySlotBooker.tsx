@@ -20,14 +20,8 @@ import {
   RotateCcw,
   MapPin,
   Map as MapIcon,
-  List,
-  Radio,
-  Download,
-  Printer,
+  List
 } from 'lucide-react';
-import { useAgriFlowRealtime, type LiveCallPayload } from '../hooks/useAgriFlowRealtime';
-import { apiUrl } from '../config/api';
-import { downloadBookingAcknowledgement, printBookingAcknowledgement } from '../utils/acknowledgementSlip';
 
 export interface SlotData {
   id: string;
@@ -46,7 +40,6 @@ export interface BookingSuccessData {
   channel: 'APP' | 'CALL_IVR';
   travelMode: string;
   centreName?: string;
-  phone?: string;
 }
 
 export interface ProcurementCentreItem {
@@ -65,6 +58,7 @@ export interface ProcurementCentreItem {
 interface CapacitySlotBookerProps {
   slots: SlotData[];
   expectedQuantityQtl?: number;
+  initialCentreId?: string;
   onSelectSlot?: (slotId: string) => void;
   onBookingComplete?: (data: BookingSuccessData) => void;
 }
@@ -115,21 +109,33 @@ const createCustomMapIcon = (status: string, isSelected: boolean) => {
 export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
   slots,
   expectedQuantityQtl = 35,
+  initialCentreId,
   onSelectSlot,
   onBookingComplete,
 }) => {
   const [activeChannel, setActiveChannel] = useState<'APP' | 'CALL'>('APP');
 
   // Centre Selection state
-  const [selectedCentre, setSelectedCentre] = useState<ProcurementCentreItem>(defaultCentres[0]);
+  const [selectedCentre, setSelectedCentre] = useState<ProcurementCentreItem>(
+    defaultCentres.find((c) => c.id === initialCentreId) || defaultCentres[0]
+  );
+  const [prevInitialCentreId, setPrevInitialCentreId] = useState(initialCentreId);
   const [showMapPicker, setShowMapPicker] = useState(true);
 
   // App booking state
   const [crop, setCrop] = useState('Wheat');
   const [quantityQtl, setQuantityQtl] = useState(expectedQuantityQtl);
   const [travelMode, setTravelMode] = useState('bike');
-  const [distanceKm, setDistanceKm] = useState(defaultCentres[0].distanceKm);
-  const [farmerPhone, setFarmerPhone] = useState('');
+  const [distanceKm, setDistanceKm] = useState(selectedCentre.distanceKm);
+
+  if (initialCentreId !== prevInitialCentreId) {
+    setPrevInitialCentreId(initialCentreId);
+    const matched = defaultCentres.find((c) => c.id === initialCentreId);
+    if (matched) {
+      setSelectedCentre(matched);
+      setDistanceKm(matched.distanceKm);
+    }
+  }
   const [selectedSlotId, setSelectedSlotId] = useState<string>(slots[2]?.id || slots[0]?.id);
   const [isSubmittingApp, setIsSubmittingApp] = useState(false);
   const [appBookingSuccess, setAppBookingSuccess] = useState<BookingSuccessData | null>(null);
@@ -149,42 +155,8 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
     choices: []
   });
   const [transcriptLogs, setTranscriptLogs] = useState<Array<{ sender: 'IVR' | 'FARMER'; text: string; time: string }>>([]);
-  const [telephonyStatus, setTelephonyStatus] = useState<{
-    configured: boolean;
-    provider: string;
-    phoneNumber: string | null;
-    maskedPhone: string | null;
-    webhookPath: string;
-  } | null>(null);
-  const [livePhoneCalls, setLivePhoneCalls] = useState<LiveCallPayload[]>([]);
 
   const timerRef = useRef<any>(null);
-
-  useEffect(() => {
-    fetch(apiUrl('/api/telephony/status'))
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) {
-          setTelephonyStatus(data);
-          if (Array.isArray(data.recentCalls)) {
-            setLivePhoneCalls(data.recentCalls);
-          }
-        }
-      })
-      .catch(() => {
-        // ignore if server offline
-      });
-  }, []);
-
-  useAgriFlowRealtime((event) => {
-    if (event.type === 'CALL_STARTED' || event.type === 'CALL_STEP' || event.type === 'CALL_STATUS') {
-      const call = event.payload as LiveCallPayload;
-      setLivePhoneCalls((prev) => {
-        const filtered = prev.filter((c) => c.callSid !== call.callSid);
-        return [call, ...filtered].slice(0, 5);
-      });
-    }
-  });
 
   // When selected centre changes, update distance
   const handleSelectCentre = (centre: ProcurementCentreItem) => {
@@ -545,14 +517,34 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
     } else if (ivrState.step === 'CONFIRM_SLOT') {
       nextStep = 'COMPLETED';
       tokenNumber = `A${150 + ((callDurationSeconds * 17 + 345) % 700)}`;
-      const depTime = '10:12 AM';
+      const chosenSlot = slots.find((s) => s.id === nextSlotId) || slots[0];
+      const depTime = calculateDepartureTime(chosenSlot?.startTime || '10:00', Math.round((selectedCentre.distanceKm / (speedMap[nextMode] || 30)) * 60));
+
+      // Persist IVR booking to backend API
+      fetch('/api/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          farmerId: 'f1',
+          centreId: selectedCentre.id || 'c7',
+          slotId: nextSlotId,
+          crop: nextCrop,
+          expectedQuantity: nextQty,
+          travelMode: nextMode,
+          channel: 'CALL_IVR',
+          language: nextLang,
+          phone: '+91 98765 43210',
+          tokenNumber: tokenNumber,
+          distanceKm: selectedCentre.distanceKm || 18,
+        }),
+      }).catch((err) => console.warn('IVR booking persist error:', err));
 
       if (nextLang === 'kn') {
         nextPrompt = `ಧನ್ಯವಾದಗಳು! ನಿಮ್ಮ ಖರೀದಿ ಸ್ಲಾಟ್ ಖಚಿತವಾಗಿದೆ. ನಿಮ್ಮ ಟೋಕನ್ ಸಂಖ್ಯೆ ${tokenNumber}. ಮನೆಯಿಂದ ಹೊರಡಲು ಶಿಫಾರಸು ಮಾಡಿದ ಸಮಯ ${depTime}. ನಿಮ್ಮ ಮೊಬೈಲ್‌ಗೆ ದೃಢೀಕರಣ SMS ಕಳುಹಿಸಲಾಗಿದೆ.`;
-        nextPhoneticPrompt = `Dhanyavaadagalu! Nimma khareedi slot khachitavaagide. Nimma token sankhye ${tokenNumber}. Maneyinda horadalu shifaarasu maadida samaya 10:12 AM. Nimma mobile-ge SMS kaluhisalaagide.`;
+        nextPhoneticPrompt = `Dhanyavaadagalu! Nimma khareedi slot khachitavaagide. Nimma token sankhye ${tokenNumber}. Maneyinda horadalu shifaarasu maadida samaya ${depTime}. Nimma mobile-ge SMS kaluhisalaagide.`;
       } else if (nextLang === 'hi') {
         nextPrompt = `धन्यवाद! आपकी स्लॉट बुकिंग पक्की हो गई है। आपका टोकन नंबर ${tokenNumber} है। घर से निकलने का अनुशंसित समय ${depTime} है। आपके मोबाइल पर पुष्टि SMS भेज दिया गया है।`;
-        nextPhoneticPrompt = `Dhanyavaad! Aapki slot booking pakki ho gayi hai. Aapka token number ${tokenNumber} hai. Ghar se nikalne ka samay 10:12 AM hai. Aapke mobile par pushti SMS bhej diya gaya hai.`;
+        nextPhoneticPrompt = `Dhanyavaad! Aapki slot booking pakki ho gayi hai. Aapka token number ${tokenNumber} hai. Ghar se nikalne ka samay ${depTime} hai. Aapke mobile par pushti SMS bhej diya gaya hai.`;
       } else {
         nextPrompt = `Thank you! Your slot booking is confirmed. Your Token number is ${tokenNumber}. Recommended departure time is ${depTime}. An SMS confirmation has been dispatched to your phone.`;
         nextPhoneticPrompt = nextPrompt;
@@ -570,20 +562,17 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
         centreName: selectedCentre.name,
       };
 
-      void fetch(apiUrl('/api/bookings'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          centreId: selectedCentre.id,
+      try {
+        localStorage.setItem('agriflow_last_token', tokenNumber);
+        localStorage.setItem('agriflow_last_booking', JSON.stringify({
+          ...successData,
+          id: `b_${tokenNumber}`,
+          centreId: selectedCentre.id || 'c7',
           slotId: nextSlotId,
-          crop: nextCrop,
-          expectedQuantity: nextQty,
-          travelMode: nextMode,
-          channel: 'CALL_IVR',
-          language: nextLang,
-          distanceKm,
-        }),
-      }).catch(() => {});
+        }));
+      } catch {
+        // ignore
+      }
 
       if (onBookingComplete) {
         onBookingComplete(successData);
@@ -615,48 +604,63 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
   // Submit App Booking
   const handleConfirmAppBooking = async () => {
     setIsSubmittingApp(true);
-    let generatedToken = `A${(Date.now() % 800) + 150}`;
-    let serverDepTime = recommendedDeparture;
+    const candidateToken = `A${(Date.now() % 800) + 150}`;
+    let finalToken = candidateToken;
+    let depTime = recommendedDeparture;
 
     try {
-      const response = await fetch(apiUrl('/api/bookings'), {
+      const response = await fetch('/api/bookings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          centreId: selectedCentre.id,
+          farmerId: 'f1',
+          centreId: selectedCentre.id || 'c7',
           slotId: selectedSlot.id,
           crop,
           expectedQuantity: quantityQtl,
           travelMode,
           channel: 'APP',
-          phone: farmerPhone.trim() || undefined,
+          language: 'kn',
+          phone: '+91 98765 43210',
           distanceKm,
+          tokenNumber: candidateToken,
         }),
       });
+
       if (response.ok) {
-        const created = (await response.json()) as {
-          tokenNumber?: string;
-          recommendedDepartureTime?: string;
-        };
-        if (created.tokenNumber) generatedToken = created.tokenNumber;
-        if (created.recommendedDepartureTime) serverDepTime = created.recommendedDepartureTime;
+        const data = await response.json();
+        if (data.tokenNumber) finalToken = data.tokenNumber;
+        if (data.recommendedDepartureTime) depTime = data.recommendedDepartureTime;
       }
-    } catch {
-      // Fall back to local optimistic token if backend is offline
+    } catch (err) {
+      console.warn('App booking API error, using candidate token:', err);
+    } finally {
+      setIsSubmittingApp(false);
     }
 
-    setIsSubmittingApp(false);
     const bookedData: BookingSuccessData = {
-      tokenNumber: generatedToken,
+      tokenNumber: finalToken,
       slotTime: `${selectedSlot.startTime} – ${selectedSlot.endTime}`,
-      recommendedDeparture: serverDepTime,
+      recommendedDeparture: depTime,
       crop,
       quantity: quantityQtl,
       channel: 'APP',
       travelMode,
       centreName: selectedCentre.name,
-      phone: farmerPhone.trim() || undefined,
     };
+
+    try {
+      localStorage.setItem('agriflow_last_token', finalToken);
+      localStorage.setItem('agriflow_last_booking', JSON.stringify({
+        ...bookedData,
+        id: `b_${finalToken}`,
+        centreId: selectedCentre.id || 'c7',
+        slotId: selectedSlot.id,
+      }));
+    } catch {
+      // ignore
+    }
+
     setAppBookingSuccess(bookedData);
     if (onSelectSlot) onSelectSlot(selectedSlot.id);
     if (onBookingComplete) onBookingComplete(bookedData);
@@ -669,35 +673,35 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
   };
 
   return (
-    <div className="glass-panel rounded-2xl p-5 border border-emerald-900/50 shadow-xl space-y-6">
+    <div className="bg-white dark:bg-[#131b2e] rounded-2xl p-5 border border-slate-200 dark:border-[#26334d] shadow-xs space-y-6">
       {/* Header & Channel Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-emerald-900/40">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-[#26334d]">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="bg-emerald-950 text-emerald-300 text-[10px] font-mono uppercase px-2 py-0.5 rounded border border-emerald-800">
+            <span className="bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-[10px] font-mono uppercase px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-800">
               DUAL-CHANNEL PROCUREMENT BOOKING
             </span>
-            <span className="bg-amber-950 text-amber-300 text-[10px] font-mono px-2 py-0.5 rounded border border-amber-800">
+            <span className="bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 text-[10px] font-mono px-2 py-0.5 rounded border border-amber-300 dark:border-amber-800">
               Karnataka Food & Civil Supplies
             </span>
           </div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2 font-mono">
-            <Calendar className="w-5 h-5 text-emerald-400" />
+          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 font-mono">
+            <Calendar className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             CAPACITY-AWARE SLOT BOOKING ENGINE
           </h2>
-          <p className="text-xs text-emerald-300/80">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Select procurement centre via Map, pick window via App, or use Toll-Free Call (English, Kannada, Hindi)
           </p>
         </div>
 
         {/* Channel Switcher Buttons */}
-        <div className="flex items-center gap-1.5 bg-[#0b1311] p-1 rounded-xl border border-emerald-900 shrink-0">
+        <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-[#0b0f19] p-1 rounded-xl border border-slate-200 dark:border-[#26334d] shrink-0">
           <button
             onClick={() => setActiveChannel('APP')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeChannel === 'APP'
-                ? 'bg-emerald-600 text-white shadow-md font-bold'
-                : 'text-emerald-300 hover:text-white'
+                ? 'bg-emerald-600 text-white shadow-xs font-bold'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Smartphone className="w-4 h-4" />
@@ -706,10 +710,10 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
 
           <button
             onClick={() => setActiveChannel('CALL')}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
               activeChannel === 'CALL'
-                ? 'bg-amber-600 text-white shadow-md font-bold'
-                : 'text-amber-300 hover:text-white'
+                ? 'bg-amber-600 text-white shadow-xs font-bold'
+                : 'text-amber-700 dark:text-amber-300 hover:text-amber-900 dark:hover:text-white'
             }`}
           >
             <PhoneCall className="w-4 h-4" />
@@ -719,15 +723,15 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
       </div>
 
       {/* ================= CENTRE SELECTOR: MAP & CARDS ================= */}
-      <div className="bg-[#0b1311]/90 rounded-2xl p-4 border border-emerald-800/80 space-y-3">
+      <div className="bg-slate-50 dark:bg-[#0b0f19] rounded-2xl p-4 border border-slate-200 dark:border-[#26334d] space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="text-xs font-mono font-bold text-white uppercase">
-              PROCUREMENT CENTRE: <span className="text-emerald-300">{selectedCentre.name} ({selectedCentre.code})</span>
+            <MapPin className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="text-xs font-mono font-bold text-slate-800 dark:text-white uppercase">
+              PROCUREMENT CENTRE: <span className="text-emerald-700 dark:text-emerald-300">{selectedCentre.name} ({selectedCentre.code})</span>
             </span>
             <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-bold ${
-              selectedCentre.status === 'HIGH_LOAD' ? 'bg-red-950 text-red-400 border border-red-800' : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+              selectedCentre.status === 'HIGH_LOAD' ? 'bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-400 border border-red-300 dark:border-red-800' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800'
             }`}>
               {selectedCentre.status}
             </span>
@@ -736,7 +740,7 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={() => setShowMapPicker(!showMapPicker)}
-              className="flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-950/80 hover:bg-emerald-900 px-3 py-1 rounded-lg border border-emerald-800 transition-all"
+              className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-emerald-300 bg-white dark:bg-emerald-950/80 hover:bg-slate-100 dark:hover:bg-emerald-900 px-3 py-1 rounded-lg border border-slate-300 dark:border-emerald-800 transition-all cursor-pointer"
             >
               {showMapPicker ? <List className="w-3.5 h-3.5" /> : <MapIcon className="w-3.5 h-3.5" />}
               {showMapPicker ? 'Hide Map View' : 'Choose on Map'}
@@ -746,17 +750,18 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
 
         {/* Dynamic Load Balancing Recommendation Banner */}
         {selectedCentre.status === 'HIGH_LOAD' && (
-          <div className="bg-amber-950/40 border border-amber-600/70 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-start sm:items-center gap-2 text-amber-200">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-600/70 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <span className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span>
                 <strong>{selectedCentre.name}</strong> is experiencing high load ({selectedCentre.queue} waiting).
                 Consider <strong>Shorapur Hub</strong> (24 km) with immediate throughput capacity.
               </span>
-            </div>
+            </span>
             <button
+              type="button"
               onClick={() => handleSelectCentre(defaultCentres[1])}
-              className="bg-amber-600 hover:bg-amber-500 text-white font-mono font-bold text-[11px] px-3 py-1 rounded-lg shadow shrink-0"
+              className="bg-amber-600 hover:bg-amber-500 text-white font-mono font-bold text-[11px] px-3 py-1.5 rounded-lg shadow shrink-0 cursor-pointer"
             >
               Switch to Shorapur Hub
             </button>
@@ -808,15 +813,15 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
 
         {/* Quick Centre Buttons Bar */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 text-xs">
-          <span className="text-[11px] text-emerald-400 font-mono font-bold shrink-0">Quick Select:</span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono font-bold shrink-0">Quick Select:</span>
           {defaultCentres.map((c) => (
             <button
               key={c.id}
               onClick={() => handleSelectCentre(c)}
-              className={`px-3 py-1.5 rounded-lg font-mono text-[11px] whitespace-nowrap transition-all border shrink-0 ${
+              className={`px-3 py-1.5 rounded-lg font-mono text-[11px] whitespace-nowrap transition-all border shrink-0 cursor-pointer ${
                 c.id === selectedCentre.id
-                  ? 'bg-emerald-600 text-white border-emerald-400 font-bold shadow'
-                  : 'bg-[#12201c] text-emerald-300 border-emerald-900 hover:bg-emerald-950'
+                  ? 'bg-emerald-600 text-white border-emerald-500 font-bold shadow-xs'
+                  : 'bg-white hover:bg-slate-100 dark:bg-[#131b2e] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-[#26334d] dark:hover:bg-[#1a243d]'
               }`}
             >
               {c.name.replace(' Procurement Centre', '').replace(' Central Mandi', '').replace(' Hub', '')} ({c.distanceKm} km)
@@ -829,98 +834,56 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
       {activeChannel === 'APP' && (
         <div className="space-y-6">
           {appBookingSuccess && (
-            <div className="bg-gradient-to-r from-emerald-950 via-[#12201c] to-[#0b1311] border-2 border-emerald-500 rounded-2xl p-5 shadow-2xl space-y-3 animate-in fade-in slide-in-from-top-4">
+            <div className="bg-emerald-50 dark:bg-[#131b2e] border-2 border-emerald-500 rounded-2xl p-5 shadow-md space-y-3 animate-in fade-in slide-in-from-top-4">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-emerald-400 font-mono font-bold text-sm">
-                  <CheckCircle className="w-5 h-5" />
+                <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-400 font-mono font-bold text-sm">
+                  <CheckCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                   SLOT BOOKING CONFIRMED (APP CHANNEL)
                 </div>
-                <span className="bg-emerald-900 text-emerald-300 text-xs font-mono font-bold px-2.5 py-1 rounded-md border border-emerald-700">
+                <span className="bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs font-mono font-bold px-2.5 py-1 rounded-md border border-emerald-300 dark:border-emerald-700">
                   TOKEN {appBookingSuccess.tokenNumber}
                 </span>
               </div>
-              <p className="text-xs text-emerald-200">
+              <p className="text-xs text-slate-700 dark:text-slate-300">
                 Reserved at <strong>{selectedCentre.name}</strong> for <strong>{appBookingSuccess.crop}</strong> ({appBookingSuccess.quantity} qtl) in window <strong>{appBookingSuccess.slotTime}</strong>.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs font-mono">
-                <div className="bg-[#0b1311] p-2.5 rounded-xl border border-emerald-800">
-                  <span className="text-emerald-400 block text-[11px]">Recommended Departure Time:</span>
-                  <span className="text-white font-bold text-base">{appBookingSuccess.recommendedDeparture}</span>
+                <div className="bg-white dark:bg-[#0b0f19] p-2.5 rounded-xl border border-slate-200 dark:border-[#26334d]">
+                  <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Recommended Departure Time:</span>
+                  <span className="text-slate-900 dark:text-white font-bold text-base">{appBookingSuccess.recommendedDeparture}</span>
                 </div>
-                <div className="bg-[#0b1311] p-2.5 rounded-xl border border-emerald-800">
-                  <span className="text-emerald-400 block text-[11px]">Transport & Turnaround Factor:</span>
-                  <span className="text-white font-bold text-base capitalize">{appBookingSuccess.travelMode} ({getVehicleFactor(appBookingSuccess.travelMode)}x)</span>
+                <div className="bg-white dark:bg-[#0b0f19] p-2.5 rounded-xl border border-slate-200 dark:border-[#26334d]">
+                  <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Transport & Turnaround Factor:</span>
+                  <span className="text-slate-900 dark:text-white font-bold text-base capitalize">{appBookingSuccess.travelMode} ({getVehicleFactor(appBookingSuccess.travelMode)}x)</span>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <span className="text-[11px] text-emerald-400 flex items-center gap-1.5">
+              <div className="flex items-center justify-between pt-2">
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5 font-medium">
                   <MessageSquare className="w-3.5 h-3.5" />
-                  SMS confirmation dispatched to {appBookingSuccess.phone || 'registered mobile number'}
+                  SMS confirmation dispatched to registered mobile number
                 </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void downloadBookingAcknowledgement({
-                        tokenNumber: appBookingSuccess.tokenNumber,
-                        centreName: appBookingSuccess.centreName || selectedCentre.name,
-                        crop: appBookingSuccess.crop,
-                        quantity: appBookingSuccess.quantity,
-                        slotTime: appBookingSuccess.slotTime,
-                        recommendedDeparture: appBookingSuccess.recommendedDeparture,
-                        travelMode: appBookingSuccess.travelMode,
-                        channel: 'APP',
-                        phone: appBookingSuccess.phone,
-                      })
-                    }
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download Acknowledgement
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      printBookingAcknowledgement({
-                        tokenNumber: appBookingSuccess.tokenNumber,
-                        centreName: appBookingSuccess.centreName || selectedCentre.name,
-                        crop: appBookingSuccess.crop,
-                        quantity: appBookingSuccess.quantity,
-                        slotTime: appBookingSuccess.slotTime,
-                        recommendedDeparture: appBookingSuccess.recommendedDeparture,
-                        travelMode: appBookingSuccess.travelMode,
-                        channel: 'APP',
-                        phone: appBookingSuccess.phone,
-                      })
-                    }
-                    className="bg-[#0b1311] hover:bg-emerald-950 text-emerald-200 border border-emerald-700 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    Print / PDF
-                  </button>
-                  <button
-                    onClick={() => setAppBookingSuccess(null)}
-                    className="text-xs text-emerald-300 hover:text-white underline font-mono ml-1"
-                  >
-                    Book another batch
-                  </button>
-                </div>
+                <button
+                  onClick={() => setAppBookingSuccess(null)}
+                  className="text-xs text-emerald-700 dark:text-emerald-300 hover:underline font-mono cursor-pointer"
+                >
+                  Book another batch
+                </button>
               </div>
             </div>
           )}
 
           {/* Form Controls */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-[#0b1311]/90 p-4 rounded-xl border border-emerald-800/60 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-slate-50 dark:bg-[#0b0f19] p-4 rounded-xl border border-slate-200 dark:border-[#26334d] text-xs">
             {/* Crop Selector */}
             <div className="space-y-1.5">
-              <label className="text-emerald-300 font-mono font-semibold flex items-center gap-1.5">
-                <Wheat className="w-3.5 h-3.5 text-emerald-400" />
+              <label className="text-slate-700 dark:text-slate-300 font-mono font-semibold flex items-center gap-1.5">
+                <Wheat className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                 Select Produce Crop
               </label>
               <select
                 value={crop}
                 onChange={(e) => setCrop(e.target.value)}
-                className="w-full bg-[#12201c] border border-emerald-800 rounded-lg p-2 text-white font-medium focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                className="w-full bg-white dark:bg-[#131b2e] border border-slate-300 dark:border-[#26334d] rounded-lg p-2 text-slate-900 dark:text-white font-medium focus:ring-1 focus:ring-emerald-500 focus:outline-hidden"
               >
                 <option value="Wheat">Wheat (ಗೋಧಿ / गेहूं)</option>
                 <option value="Rice">Rice / Paddy (ಭತ್ತ / धान)</option>
@@ -933,8 +896,8 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
             {/* Expected Quantity */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-emerald-300 font-mono font-semibold">Quantity (Quintals)</label>
-                <span className="text-white font-mono font-bold bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                <label className="text-slate-700 dark:text-emerald-300 font-mono font-semibold">Quantity (Quintals)</label>
+                <span className="text-slate-900 dark:text-white font-mono font-bold bg-white dark:bg-emerald-950 px-2 py-0.5 rounded border border-slate-300 dark:border-emerald-800">
                   {quantityQtl} qtl
                 </span>
               </div>
@@ -945,9 +908,9 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                 step="5"
                 value={quantityQtl}
                 onChange={(e) => setQuantityQtl(parseFloat(e.target.value))}
-                className="w-full accent-emerald-500 cursor-pointer"
+                className="w-full accent-emerald-600 cursor-pointer"
               />
-              <div className="flex justify-between text-[10px] text-emerald-400/80 font-mono">
+              <div className="flex justify-between text-[10px] text-slate-500 dark:text-emerald-400/80 font-mono">
                 <span>5 qtl</span>
                 <span>35 qtl (Avg)</span>
                 <span>100 qtl</span>
@@ -956,11 +919,11 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
 
             {/* Transport Mode */}
             <div className="space-y-1.5">
-              <label className="text-emerald-300 font-mono font-semibold">Transport Vehicle</label>
+              <label className="text-slate-700 dark:text-slate-300 font-mono font-semibold">Transport Vehicle</label>
               <select
                 value={travelMode}
                 onChange={(e) => setTravelMode(e.target.value)}
-                className="w-full bg-[#12201c] border border-emerald-800 rounded-lg p-2 text-white font-medium focus:ring-1 focus:ring-emerald-500 focus:outline-none capitalize"
+                className="w-full bg-white dark:bg-[#131b2e] border border-slate-300 dark:border-[#26334d] rounded-lg p-2 text-slate-900 dark:text-white font-medium focus:ring-1 focus:ring-emerald-500 focus:outline-hidden capitalize"
               >
                 <option value="bike">Motorcycle (0.8x turnaround weight)</option>
                 <option value="tractor">Tractor Trailer (1.5x turnaround weight)</option>
@@ -969,41 +932,27 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
               </select>
             </div>
 
-            {/* Distance & Mobile */}
+            {/* Distance */}
             <div className="space-y-1.5">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-emerald-300 font-mono font-semibold block mb-1">Distance (km)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="100"
-                    value={distanceKm}
-                    onChange={(e) => setDistanceKm(Math.max(1, parseInt(e.target.value) || 1))}
-                    className="w-full bg-[#12201c] border border-emerald-800 rounded-lg p-2 text-white font-mono font-semibold focus:ring-1 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-emerald-300 font-mono font-semibold block mb-1">Mobile (SMS)</label>
-                  <input
-                    type="tel"
-                    placeholder="+91 98XXXXXXXX"
-                    value={farmerPhone}
-                    onChange={(e) => setFarmerPhone(e.target.value)}
-                    className="w-full bg-[#12201c] border border-emerald-800 rounded-lg p-2 text-white font-mono text-xs focus:ring-1 focus:ring-emerald-500 focus:outline-none"
-                  />
-                </div>
-              </div>
+              <label className="text-slate-700 dark:text-slate-300 font-mono font-semibold">Distance to {selectedCentre.code} (km)</label>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={distanceKm}
+                onChange={(e) => setDistanceKm(Math.max(1, parseInt(e.target.value) || 1))}
+                className="w-full bg-white dark:bg-[#131b2e] border border-slate-300 dark:border-[#26334d] rounded-lg p-2 text-slate-900 dark:text-white font-mono font-semibold focus:ring-1 focus:ring-emerald-500 focus:outline-hidden"
+              />
             </div>
           </div>
 
           {/* Time Slot Selection Grid */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-emerald-300 font-bold font-mono">
+              <span className="text-slate-800 dark:text-slate-200 font-bold font-mono">
                 OPERATIONAL SLOTS AT {selectedCentre.name.toUpperCase()}
               </span>
-              <span className="text-emerald-400/80 font-mono">
+              <span className="text-slate-500 dark:text-slate-400 font-mono">
                 Smallholder buffer: {isSmallholder ? '+5 qtl priority active' : 'None'}
               </span>
             </div>
@@ -1022,34 +971,34 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                       setSelectedSlotId(slot.id);
                       if (onSelectSlot) onSelectSlot(slot.id);
                     }}
-                    className={`p-3.5 rounded-xl border text-left transition-all relative ${
+                    className={`p-3.5 rounded-xl border text-left transition-all relative cursor-pointer ${
                       isSelected
                         ? canFit
-                          ? 'bg-emerald-950/80 border-emerald-500 shadow-lg ring-2 ring-emerald-400'
-                          : 'bg-red-950/40 border-red-500 ring-2 ring-red-400 shadow-lg'
-                        : 'bg-[#0b1311]/80 border-emerald-900/60 hover:bg-emerald-950/30'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/80 border-emerald-500 shadow-md ring-2 ring-emerald-500'
+                          : 'bg-red-50 dark:bg-red-950/40 border-red-500 ring-2 ring-red-400 shadow-md'
+                        : 'bg-white dark:bg-[#131b2e] border-slate-200 dark:border-[#26334d] hover:bg-slate-50 dark:hover:bg-[#1a243d]'
                     }`}
                   >
                     <div className="flex items-center justify-between font-mono font-bold text-xs mb-1.5">
-                      <span className="text-white">{slot.startTime} – {slot.endTime}</span>
+                      <span className="text-slate-900 dark:text-white">{slot.startTime} – {slot.endTime}</span>
                       {canFit ? (
-                        <span className="text-[10px] text-emerald-400 font-sans font-semibold bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                        <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-sans font-semibold bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
                           {rem} qtl left
                         </span>
                       ) : (
-                        <span className="text-[10px] text-red-400 font-sans font-bold bg-red-950 px-2 py-0.5 rounded border border-red-800">
+                        <span className="text-[10px] text-red-700 dark:text-red-400 font-sans font-bold bg-red-100 dark:bg-red-950 px-2 py-0.5 rounded border border-red-200 dark:border-red-800">
                           OVERLOAD
                         </span>
                       )}
                     </div>
 
-                    <div className="text-[11px] text-emerald-300/80 mb-2">
-                      Booked: <strong className="text-white font-mono">{slot.bookedCapacityQtl} / {slot.maxCapacityQtl} qtl</strong>
+                    <div className="text-[11px] text-slate-600 dark:text-emerald-300/80 mb-2">
+                      Booked: <strong className="text-slate-900 dark:text-white font-mono">{slot.bookedCapacityQtl} / {slot.maxCapacityQtl} qtl</strong>
                     </div>
 
-                    <div className="w-full bg-emerald-950 rounded-full h-2 overflow-hidden border border-emerald-900">
+                    <div className="w-full bg-slate-200 dark:bg-emerald-950 rounded-full h-2 overflow-hidden border border-slate-300 dark:border-emerald-900">
                       <div
-                        className={`h-full transition-all ${canFit ? (percent > 80 ? 'bg-amber-500' : 'bg-emerald-500') : 'bg-red-500'}`}
+                        className={`h-full transition-all ${canFit ? (percent > 80 ? 'bg-amber-500' : 'bg-emerald-600') : 'bg-red-500'}`}
                         style={{ width: `${percent}%` }}
                       />
                     </div>
@@ -1061,17 +1010,17 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
 
           {/* Overflow & Alternative Recommendation Alert */}
           {!isCapSufficient && alternativeSlot ? (
-            <div className="bg-amber-950/50 border border-amber-600 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-600 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
               <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5 animate-bounce" />
+                <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 animate-bounce" />
                 <div>
-                  <h4 className="text-xs font-bold text-amber-300 font-mono">CAPACITY OVERFLOW WARNING</h4>
-                  <p className="text-xs text-amber-200/90 mt-0.5">
+                  <h4 className="text-xs font-bold text-amber-900 dark:text-amber-300 font-mono">CAPACITY OVERFLOW WARNING</h4>
+                  <p className="text-xs text-amber-800 dark:text-amber-200/90 mt-0.5">
                     Your batch ({quantityQtl} qtl) exceeds remaining capacity ({Math.round(remainingCap)} qtl) in this window.
                   </p>
-                  <p className="text-xs text-emerald-300 font-semibold mt-1 flex items-center gap-1 font-mono">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    Recommended Alternative Window: <span className="font-bold text-white">{alternativeSlot.startTime} – {alternativeSlot.endTime}</span>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-300 font-semibold mt-1 flex items-center gap-1 font-mono">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Recommended Alternative Window: <span className="font-bold text-slate-900 dark:text-white">{alternativeSlot.startTime} – {alternativeSlot.endTime}</span>
                   </p>
                 </div>
               </div>
@@ -1081,19 +1030,19 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                   setSelectedSlotId(alternativeSlot.id);
                   if (onSelectSlot) onSelectSlot(alternativeSlot.id);
                 }}
-                className="bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-md transition-all shrink-0 flex items-center gap-1.5"
+                className="bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-xs transition-all shrink-0 flex items-center gap-1.5 cursor-pointer"
               >
                 Accept Recommended Window
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           ) : (
-            <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <span className="flex items-center gap-2 text-emerald-300">
-                <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs">
+              <span className="flex items-center gap-2 text-emerald-900 dark:text-emerald-300">
+                <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 Selected window ({selectedSlot?.startTime} – {selectedSlot?.endTime}) has optimal capacity at {selectedCentre.name}.
               </span>
-              <span className="font-mono text-emerald-400 font-bold bg-emerald-950 px-2.5 py-1 rounded border border-emerald-800 shrink-0">
+              <span className="font-mono text-emerald-800 dark:text-emerald-400 font-bold bg-emerald-100 dark:bg-emerald-950 px-2.5 py-1 rounded border border-emerald-300 dark:border-emerald-800 shrink-0">
                 RECOMMENDED DEPARTURE: {recommendedDeparture}
               </span>
             </div>
@@ -1104,10 +1053,10 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
             <button
               onClick={handleConfirmAppBooking}
               disabled={isSubmittingApp || !isCapSufficient}
-              className={`px-8 py-3.5 rounded-xl font-bold text-sm text-white shadow-xl transition-all flex items-center gap-2 ${
+              className={`px-8 py-3.5 rounded-xl font-bold text-sm text-white shadow-md transition-all flex items-center gap-2 ${
                 isCapSufficient
-                  ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950/50 cursor-pointer'
-                  : 'bg-slate-700 cursor-not-allowed opacity-60'
+                  ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950/20 cursor-pointer'
+                  : 'bg-slate-300 dark:bg-slate-700 text-slate-500 cursor-not-allowed opacity-60'
               }`}
             >
               {isSubmittingApp ? (
@@ -1129,48 +1078,50 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
       {/* ================= CHANNEL 2: TOLL-FREE CALL / IVR SIMULATION ================= */}
       {activeChannel === 'CALL' && (
         <div className="space-y-6">
-          <div className="bg-gradient-to-r from-amber-950/60 via-[#12201c] to-[#0b1311] p-4 rounded-xl border border-amber-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="bg-white dark:bg-[#131b2e] p-4 rounded-xl border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-2xs">
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs bg-amber-900/80 text-amber-300 px-2 py-0.5 rounded font-mono font-bold border border-amber-700">
+                <span className="text-xs bg-amber-100 dark:bg-amber-900/80 text-amber-900 dark:text-amber-300 px-2 py-0.5 rounded font-mono font-bold border border-amber-300 dark:border-amber-700">
                   TOLL-FREE KISAN HELPLINE (IVR)
                 </span>
-                <span className="text-xs text-emerald-400 font-mono">1800-425-AGRI (1800-425-2474)</span>
-                <span className="text-[10px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800 font-mono">
+                <span className="text-xs text-emerald-700 dark:text-emerald-400 font-mono font-semibold">1800-425-AGRI (1800-425-2474)</span>
+                <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-800 font-mono">
                   English / ಕನ್ನಡ / हिंदी
                 </span>
               </div>
-              <p className="text-xs text-emerald-300/80">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 Starts with English greeting to select language (English, Kannada, Hindi). Features natural speech synthesis and SMS dispatch.
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2">
               <button
                 onClick={() => setIsVoiceMuted(!isVoiceMuted)}
-                className={`p-2 rounded-lg border text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all ${
-                  isVoiceMuted ? 'bg-red-950 text-red-300 border-red-800' : 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                className={`p-2 rounded-lg border text-xs flex items-center gap-1.5 transition-all cursor-pointer ${
+                  isVoiceMuted
+                    ? 'bg-red-50 text-red-700 border-red-300 dark:bg-red-950 dark:text-red-300 dark:border-red-800'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
                 }`}
                 title={isVoiceMuted ? 'Voice audio muted' : 'Voice audio active'}
               >
-                {isVoiceMuted ? <VolumeX className="w-4 h-4 shrink-0" /> : <Volume2 className="w-4 h-4 shrink-0" />}
+                {isVoiceMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 <span className="font-mono text-[11px]">{isVoiceMuted ? 'Muted' : 'Audio On'}</span>
               </button>
 
               {!isCallActive ? (
                 <button
                   onClick={handleStartCall}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-lg flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs flex items-center gap-2 cursor-pointer transition-all"
                 >
-                  <PhoneCall className="w-4 h-4 shrink-0" />
+                  <PhoneCall className="w-4 h-4" />
                   Dial Toll-Free (1800-425-AGRI)
                 </button>
               ) : (
                 <button
                   onClick={handleEndCall}
-                  className="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-lg flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-all animate-pulse"
+                  className="bg-red-600 hover:bg-red-500 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs flex items-center gap-2 cursor-pointer transition-all animate-pulse"
                 >
-                  <PhoneOff className="w-4 h-4 shrink-0" />
+                  <PhoneOff className="w-4 h-4" />
                   End Call ({formatTimer(callDurationSeconds)})
                 </button>
               )}
@@ -1182,38 +1133,38 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               {/* Voice Dialogue & Live Spoken Script */}
               <div className="lg:col-span-2 space-y-4">
-                <div className="bg-[#0b1311] p-4 rounded-xl border border-emerald-800/80 space-y-3">
-                  <div className="flex items-center justify-between pb-2 border-b border-emerald-900/60">
+                <div className="bg-white dark:bg-[#131b2e] p-4 rounded-xl border border-slate-200 dark:border-[#26334d] space-y-3 shadow-xs">
+                  <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-[#26334d]">
                     <div className="flex items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-                      <span className="text-xs font-mono font-bold text-emerald-400">
+                      <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
                         CALL IN PROGRESS: {formatTimer(callDurationSeconds)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                      <span className="text-[11px] font-mono text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-[#0b0f19] px-2 py-0.5 rounded border border-slate-300 dark:border-[#26334d]">
                         LANG: {ivrState.language.toUpperCase()}
                       </span>
-                      <span className="text-[11px] font-mono text-emerald-300 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                      <span className="text-[11px] font-mono text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-[#0b0f19] px-2 py-0.5 rounded border border-slate-300 dark:border-[#26334d]">
                         STEP: {ivrState.step}
                       </span>
                     </div>
                   </div>
 
                   {/* Active Spoken Prompt Box */}
-                  <div className="bg-emerald-950/50 p-3.5 rounded-xl border border-emerald-700/60 space-y-2">
+                  <div className="bg-emerald-50 dark:bg-emerald-950/50 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-700/60 space-y-2">
                     <div className="flex items-center justify-between flex-wrap gap-2 text-xs font-bold font-mono">
-                      <div className="flex items-center gap-2 text-amber-300">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                      <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                         SPOKEN IVR VOICE PROMPT ({ivrState.language.toUpperCase()}):
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] px-2 py-0.5 rounded font-mono border bg-emerald-900/60 text-emerald-300 border-emerald-700">
+                        <span className="text-[10px] px-2 py-0.5 rounded font-mono border bg-white dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700">
                           {hasNativeKn ? '✓ Native Kannada Voice' : '🎙 High-Clarity Indian Voice Calibrated'}
                         </span>
                         <button
                           onClick={() => speakText(ivrState.spokenPrompt, ivrState.phoneticPrompt, ivrState.language)}
-                          className="text-[11px] text-amber-300 hover:text-white bg-amber-950/80 hover:bg-amber-900 border border-amber-700 px-2.5 py-0.5 rounded flex items-center gap-1 transition-all cursor-pointer"
+                          className="text-[11px] text-amber-800 dark:text-amber-300 hover:text-amber-950 dark:hover:text-white bg-amber-100 dark:bg-amber-950/80 hover:bg-amber-200 dark:hover:bg-amber-900 border border-amber-300 dark:border-amber-700 px-2.5 py-0.5 rounded flex items-center gap-1 transition-all cursor-pointer font-medium"
                           title="Replay current voice prompt"
                         >
                           <Volume2 className="w-3 h-3" />
@@ -1221,12 +1172,12 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                         </button>
                       </div>
                     </div>
-                    <p className="text-sm font-medium text-white leading-relaxed font-sans">
+                    <p className="text-sm font-medium text-slate-900 dark:text-white leading-relaxed font-sans">
                       "{ivrState.spokenPrompt}"
                     </p>
                     {ivrState.language === 'kn' && (
-                      <div className="pt-1.5 border-t border-emerald-900/60 flex items-center justify-between flex-wrap gap-2">
-                        <span className="text-[10px] text-emerald-300/80 font-mono">
+                      <div className="pt-1.5 border-t border-emerald-200 dark:border-emerald-900/60 flex items-center justify-between flex-wrap gap-2">
+                        <span className="text-[10px] text-slate-500 dark:text-emerald-300/80 font-mono">
                           Phonetic Cadence: "{ivrState.phoneticPrompt}"
                         </span>
                         <button
@@ -1237,7 +1188,7 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                               'kn'
                             );
                           }}
-                          className="text-[10px] text-amber-300 hover:text-white underline font-mono flex items-center gap-1 cursor-pointer"
+                          className="text-[10px] text-amber-800 dark:text-amber-300 hover:underline font-mono flex items-center gap-1 cursor-pointer font-medium"
                         >
                           <Volume2 className="w-3 h-3" />
                           Test Clear Kannada Sample
@@ -1249,7 +1200,7 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                   {/* Available Choices Quick Buttons */}
                   {ivrState.choices.length > 0 && (
                     <div className="space-y-1.5 pt-1">
-                      <span className="text-[11px] text-emerald-400 font-mono font-bold block">
+                      <span className="text-[11px] text-emerald-800 dark:text-emerald-400 font-mono font-bold block">
                         Touchpad Options (Click or press on keypad):
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1257,12 +1208,12 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                           <button
                             key={c.key}
                             onClick={() => handleIvrKeyPress(c.key)}
-                            className="bg-[#12201c] hover:bg-emerald-900/80 border border-emerald-800 text-left p-2.5 rounded-xl transition-all flex items-center justify-between text-xs"
+                            className="bg-white hover:bg-slate-50 dark:bg-[#0b0f19] dark:hover:bg-[#1a243d] border border-slate-200 dark:border-[#26334d] text-left p-2.5 rounded-xl transition-all flex items-center justify-between text-xs cursor-pointer shadow-2xs"
                           >
-                            <span className="text-emerald-100 font-medium">
+                            <span className="text-slate-800 dark:text-slate-200 font-medium">
                               {ivrState.language === 'kn' && c.labelKn ? c.labelKn : (ivrState.language === 'hi' && c.labelHi ? c.labelHi : c.label)}
                             </span>
-                            <span className="w-6 h-6 rounded-lg bg-emerald-950 border border-emerald-700 text-emerald-300 font-mono font-bold flex items-center justify-center text-xs">
+                            <span className="w-6 h-6 rounded-lg bg-slate-100 dark:bg-[#1e293b] border border-slate-300 dark:border-[#26334d] text-emerald-800 dark:text-emerald-300 font-mono font-bold flex items-center justify-center text-xs">
                               {c.key}
                             </span>
                           </button>
@@ -1273,73 +1224,33 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
 
                   {/* Call Completed Confirmation */}
                   {ivrState.step === 'COMPLETED' && (
-                    <div className="bg-emerald-950/80 border border-emerald-500 rounded-xl p-4 space-y-2.5 text-xs">
+                    <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 rounded-xl p-4 space-y-2 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="text-emerald-400 font-bold font-mono flex items-center gap-1.5 text-sm">
-                          <CheckCircle className="w-4 h-4" />
+                        <span className="text-emerald-800 dark:text-emerald-400 font-bold font-mono flex items-center gap-1.5 text-sm">
+                          <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                           VOICE BOOKING COMPLETED!
                         </span>
-                        <span className="bg-emerald-900 text-white font-mono font-bold px-2 py-0.5 rounded">
+                        <span className="bg-emerald-600 text-white font-mono font-bold px-2 py-0.5 rounded">
                           TOKEN {ivrState.tokenNumber}
                         </span>
                       </div>
-                      <p className="text-emerald-200">
-                        Token has been registered at {selectedCentre.name}. An SMS receipt with departure advice has been dispatched to your mobile.
+                      <p className="text-slate-700 dark:text-slate-300">
+                        Token has been registered at {selectedCentre.name}. An SMS receipt with departure advice has been automatically sent to the caller's mobile.
                       </p>
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void downloadBookingAcknowledgement({
-                              tokenNumber: ivrState.tokenNumber || 'A150',
-                              centreName: selectedCentre.name,
-                              crop: ivrState.crop,
-                              quantity: ivrState.quantityQtl,
-                              slotTime: slots.find((s) => s.id === ivrState.selectedSlotId)?.startTime || '10:00 – 11:00',
-                              recommendedDeparture: '10:12 AM',
-                              travelMode: ivrState.transportMode,
-                              channel: 'CALL_IVR',
-                            })
-                          }
-                          className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 shadow cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          Download Acknowledgement
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            printBookingAcknowledgement({
-                              tokenNumber: ivrState.tokenNumber || 'A150',
-                              centreName: selectedCentre.name,
-                              crop: ivrState.crop,
-                              quantity: ivrState.quantityQtl,
-                              slotTime: slots.find((s) => s.id === ivrState.selectedSlotId)?.startTime || '10:00 – 11:00',
-                              recommendedDeparture: '10:12 AM',
-                              travelMode: ivrState.transportMode,
-                              channel: 'CALL_IVR',
-                            })
-                          }
-                          className="bg-[#0b1311] hover:bg-emerald-950 text-emerald-200 border border-emerald-700 font-semibold text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <Printer className="w-3.5 h-3.5" />
-                          Print / PDF
-                        </button>
-                        <button
-                          onClick={handleStartCall}
-                          className="text-xs font-mono text-emerald-300 hover:text-white underline flex items-center gap-1 ml-auto"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          New voice booking
-                        </button>
-                      </div>
+                      <button
+                        onClick={handleStartCall}
+                        className="mt-2 text-xs font-mono text-emerald-700 dark:text-emerald-300 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Start new phone booking call
+                      </button>
                     </div>
                   )}
                 </div>
 
                 {/* Call Transcript Log */}
-                <div className="bg-[#0b1311] p-3 rounded-xl border border-emerald-900 space-y-2 max-h-48 overflow-y-auto">
-                  <span className="text-[10px] font-mono text-emerald-400/80 font-bold block">
+                <div className="bg-slate-50 dark:bg-[#0b0f19] p-3 rounded-xl border border-slate-200 dark:border-[#26334d] space-y-2 max-h-48 overflow-y-auto">
+                  <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 font-bold block">
                     LIVE CALL TRANSCRIPT LOG:
                   </span>
                   <div className="space-y-1.5 text-[11px]">
@@ -1347,7 +1258,9 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                       <div
                         key={i}
                         className={`p-1.5 rounded flex items-start gap-2 ${
-                          log.sender === 'IVR' ? 'bg-emerald-950/40 text-emerald-200' : 'bg-amber-950/40 text-amber-200'
+                          log.sender === 'IVR'
+                            ? 'bg-emerald-100/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-amber-100/60 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
                         }`}
                       >
                         <span className="font-mono font-bold shrink-0 text-[10px]">
@@ -1361,15 +1274,15 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
               </div>
 
               {/* DTMF Phone Keypad */}
-              <div className="bg-[#0b1311] p-4 rounded-xl border border-emerald-800/80 flex flex-col items-center justify-between space-y-3">
-                <span className="text-xs font-mono font-bold text-white">PHONE KEYPAD (DTMF)</span>
+              <div className="bg-white dark:bg-[#131b2e] p-4 rounded-xl border border-slate-200 dark:border-[#26334d] flex flex-col items-center justify-between space-y-3 shadow-xs">
+                <span className="text-xs font-mono font-bold text-slate-900 dark:text-white">PHONE KEYPAD (DTMF)</span>
                 
                 <div className="grid grid-cols-3 gap-2 w-full max-w-[220px]">
                   {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((k) => (
                     <button
                       key={k}
                       onClick={() => handleIvrKeyPress(k)}
-                      className="h-12 rounded-xl bg-[#12201c] hover:bg-emerald-800/50 border border-emerald-700/60 text-white font-mono font-bold text-base flex flex-col items-center justify-center active:scale-95 transition-all shadow"
+                      className="h-12 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-[#0b0f19] dark:hover:bg-[#1a243d] border border-slate-300 dark:border-[#26334d] text-slate-900 dark:text-white font-mono font-bold text-base flex flex-col items-center justify-center active:scale-95 transition-all shadow-xs cursor-pointer"
                     >
                       <span>{k}</span>
                     </button>
@@ -1377,28 +1290,28 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                 </div>
 
                 <div className="text-center">
-                  <p className="text-[10px] text-emerald-400 font-mono">
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
                     Dial pad active: Click buttons or options above
                   </p>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="text-center py-10 bg-[#0b1311]/80 rounded-2xl border border-emerald-900/60 space-y-3 max-w-lg mx-auto p-6">
-              <div className="w-12 h-12 rounded-full bg-amber-950 border border-amber-700 flex items-center justify-center text-amber-400 mx-auto">
+            <div className="text-center py-10 bg-white dark:bg-[#131b2e] rounded-2xl border border-slate-200 dark:border-[#26334d] space-y-3 max-w-lg mx-auto p-6 shadow-xs">
+              <div className="w-12 h-12 rounded-full bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-700 flex items-center justify-center text-amber-600 dark:text-amber-400 mx-auto">
                 <PhoneCall className="w-6 h-6 animate-pulse" />
               </div>
-              <h3 className="text-sm font-bold text-white font-mono">TOLL-FREE VOICE BOOKING HELPLINE</h3>
-              <p className="text-xs text-emerald-300/80 max-w-sm mx-auto">
-                Start an interactive voice booking call directly here, or dial the toll-free number from any phone in English (1), Kannada (2), or Hindi (3).
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white font-mono">START AUTOMATED PHONE BOOKING CALL</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-sm mx-auto">
+                Click below to launch the interactive voice response simulator. The call starts in English, allowing you to choose English (1), Kannada (2), or Hindi (3).
               </p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                 <button
                   onClick={handleStartCall}
-                  className="bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-6 py-3 rounded-xl shadow-lg shadow-amber-950/60 inline-flex items-center gap-2 transition-all cursor-pointer"
+                  className="bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs px-6 py-3 rounded-xl shadow-xs inline-flex items-center gap-2 transition-all cursor-pointer"
                 >
                   <PhoneCall className="w-4 h-4" />
-                  Start Voice Booking Call
+                  Launch 1800-425-AGRI Simulator
                 </button>
                 <button
                   onClick={() => {
@@ -1408,56 +1321,15 @@ export const CapacitySlotBooker: React.FC<CapacitySlotBookerProps> = ({
                       'kn'
                     );
                   }}
-                  className="bg-emerald-950 hover:bg-emerald-900 border border-emerald-700 text-emerald-300 hover:text-white font-mono font-semibold text-xs px-4 py-3 rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer"
-                  title="Preview Kannada voice prompt"
+                  className="bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950 dark:hover:bg-emerald-900 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300 hover:text-emerald-950 dark:hover:text-white font-mono font-semibold text-xs px-4 py-3 rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Test audio clarity of Kannada voice"
                 >
                   <Volume2 className="w-4 h-4" />
-                  Listen in Kannada
+                  🔊 Test Clear Kannada Voice
                 </button>
               </div>
             </div>
           )}
-
-          {/* Live Voice Helpline Status */}
-          <div className="bg-[#0b1311]/90 rounded-xl p-4 border border-emerald-800/60 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Radio className={`w-4 h-4 ${telephonyStatus?.configured ? 'text-emerald-400 animate-pulse' : 'text-emerald-400'}`} />
-                <span className="text-xs font-bold font-mono text-white">
-                  KISAN VOICE HELPLINE {telephonyStatus?.configured ? '• LIVE' : '• READY'}
-                </span>
-              </div>
-              <span className="text-[10px] font-mono px-2.5 py-0.5 rounded border bg-emerald-950 text-emerald-300 border-emerald-700">
-                {telephonyStatus?.phoneNumber ? `Dial: ${telephonyStatus.phoneNumber}` : '1800-425-AGRI (2474)'}
-              </span>
-            </div>
-
-            <p className="text-xs text-emerald-200/90">
-              {telephonyStatus?.phoneNumber
-                ? <>Call <strong className="font-mono text-white">{telephonyStatus.phoneNumber}</strong> from any mobile phone to book a procurement slot via keypad and receive an SMS confirmation.</>
-                : 'Farmers without smartphone data can dial the voice helpline from any feature phone to book a slot and receive an SMS confirmation.'}
-            </p>
-
-            {livePhoneCalls.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-emerald-900/50">
-                <span className="text-[10px] font-mono text-emerald-400 uppercase block">
-                  Recent Live Call Sessions:
-                </span>
-                <div className="space-y-1">
-                  {livePhoneCalls.slice(0, 3).map((call) => (
-                    <div key={call.callSid} className="flex items-center justify-between text-[11px] bg-emerald-950/40 px-2.5 py-1.5 rounded-lg border border-emerald-900/60">
-                      <span className="font-mono text-white">
-                        {call.callerPhone} <span className="text-emerald-400">• {call.provider}</span>
-                      </span>
-                      <span className="font-mono text-amber-300">
-                        {call.step}{call.tokenNumber ? ` → Token ${call.tokenNumber}` : ''} ({call.callStatus})
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>

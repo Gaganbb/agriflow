@@ -40,44 +40,27 @@ interface CentreMapData {
 
 interface DistrictMapProps {
   centres: CentreMapData[];
-  selectedCentreId?: string;
   onSelectCentre: (centreId: string) => void;
-  onOpenOperationalDashboard?: (centreId: string) => void;
 }
 
-export const DistrictMap: React.FC<DistrictMapProps> = ({
-  centres,
-  selectedCentreId,
-  onSelectCentre,
-  onOpenOperationalDashboard,
-}) => {
-  const [internalSelectedCentre, setInternalSelectedCentre] = useState<CentreMapData | null>(
-    centres[0] || null
-  );
-
-  const selectedCentre = selectedCentreId
-    ? centres.find((c) => c.id === selectedCentreId) || internalSelectedCentre
-    : internalSelectedCentre;
-
-  const setSelectedCentre = (centre: CentreMapData) => {
-    setInternalSelectedCentre(centre);
-  };
+export const DistrictMap: React.FC<DistrictMapProps> = ({ centres, onSelectCentre }) => {
+  const [selectedCentre, setSelectedCentre] = useState<CentreMapData | null>(centres[0] || null);
 
   const defaultLat = 16.764;
   const defaultLng = 76.840;
 
   return (
-    <div className="glass-panel rounded-2xl p-5 border border-emerald-900/50 shadow-xl space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-900/40">
+    <div className="bg-white dark:bg-[#131b2e] rounded-2xl p-5 border border-slate-200 dark:border-[#26334d] shadow-xs space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-[#26334d]">
         <div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2 font-mono">
-            <MapPin className="w-5 h-5 text-emerald-400" />
+          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2 font-mono">
+            <MapPin className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
             DISTRICT PROCUREMENT CONGESTION HEATMAP
           </h2>
-          <p className="text-xs text-emerald-300/80">Real-time geographical load monitoring across 20 Karnataka Procurement Centres</p>
+          <p className="text-xs text-slate-600 dark:text-slate-400">Real-time geographical load monitoring across 20 Karnataka Procurement Centres</p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-mono">
+        <div className="flex items-center gap-3 text-xs font-mono text-slate-700 dark:text-slate-300">
           <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> Normal</span>
           <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Moderate</span>
           <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-ping" /> Congested</span>
@@ -86,7 +69,7 @@ export const DistrictMap: React.FC<DistrictMapProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         
-        <div className="lg:col-span-2 h-[420px] rounded-xl overflow-hidden border border-emerald-800/60 shadow-inner z-10">
+        <div className="lg:col-span-2 h-[420px] rounded-xl overflow-hidden border border-slate-300 dark:border-[#26334d] shadow-inner z-10">
           <MapContainer center={[defaultLat, defaultLng]} zoom={9} style={{ height: '100%', width: '100%' }}>
             <TileLayer
               attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -118,61 +101,57 @@ export const DistrictMap: React.FC<DistrictMapProps> = ({
         </div>
 
         {selectedCentre ? (
-          <div className="bg-[#0b1311]/90 rounded-xl p-4 border border-emerald-800/60 flex flex-col justify-between">
+          <div className="bg-slate-50 dark:bg-[#0b0f19] rounded-xl p-4 border border-slate-200 dark:border-[#26334d] flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
+                <span className="text-xs font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-800">
                   {selectedCentre.code}
                 </span>
                 <span className={`text-xs font-bold font-mono px-2 py-0.5 rounded ${
                   selectedCentre.status === 'HIGH_LOAD' || selectedCentre.status === 'CRITICAL'
-                    ? 'bg-red-950 text-red-400 border border-red-800 animate-pulse'
-                    : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                    ? 'bg-red-100 dark:bg-red-950 text-red-800 dark:text-red-400 border border-red-300 dark:border-red-800 animate-pulse'
+                    : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800'
                 }`}>
                   {selectedCentre.status}
                 </span>
               </div>
 
-              <h3 className="text-lg font-bold text-white mb-1">{selectedCentre.name}</h3>
-              <p className="text-xs text-emerald-300/80 mb-4">{selectedCentre.district} District, Karnataka</p>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-1">{selectedCentre.name}</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">{selectedCentre.district} District, Karnataka</p>
 
               <div className="grid grid-cols-2 gap-2 mb-4">
-                <div className="bg-emerald-950/60 p-2.5 rounded-lg border border-emerald-900">
-                  <span className="text-[10px] text-emerald-400 block font-medium">LIVE QUEUE</span>
-                  <span className="text-xl font-bold font-mono text-white">{selectedCentre.queueCount}</span>
+                <div className="bg-white dark:bg-[#131b2e] p-2.5 rounded-lg border border-slate-200 dark:border-[#26334d] shadow-2xs">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-semibold">LIVE QUEUE</span>
+                  <span className="text-xl font-bold font-mono text-slate-900 dark:text-white">{selectedCentre.queueCount}</span>
                 </div>
 
-                <div className="bg-emerald-950/60 p-2.5 rounded-lg border border-emerald-900">
-                  <span className="text-[10px] text-emerald-400 block font-medium">ESTIMATED ETA</span>
-                  <span className="text-xl font-bold font-mono text-white">{selectedCentre.etaMinutes}m</span>
+                <div className="bg-white dark:bg-[#131b2e] p-2.5 rounded-lg border border-slate-200 dark:border-[#26334d] shadow-2xs">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block font-semibold">ESTIMATED ETA</span>
+                  <span className="text-xl font-bold font-mono text-slate-900 dark:text-white">{selectedCentre.etaMinutes}m</span>
                 </div>
               </div>
 
-              <div className="bg-red-950/30 border border-red-800/50 rounded-lg p-3 mb-3">
-                <span className="text-[11px] text-red-300 block font-semibold">BOTTLENECK DETECTED:</span>
-                <span className="text-xs font-bold font-mono text-white uppercase">{selectedCentre.bottleneck} STAGE</span>
+              <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 rounded-lg p-3 mb-3">
+                <span className="text-[11px] text-red-800 dark:text-red-300 block font-semibold">BOTTLENECK DETECTED:</span>
+                <span className="text-xs font-bold font-mono text-red-900 dark:text-white uppercase">{selectedCentre.bottleneck} STAGE</span>
               </div>
 
-              <div className="bg-emerald-950/40 border border-emerald-800/60 rounded-lg p-3 text-xs text-emerald-200">
-                <span className="text-emerald-400 font-bold block mb-1">Recommended Action:</span>
+              <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg p-3 text-xs text-emerald-900 dark:text-emerald-200">
+                <span className="text-emerald-800 dark:text-emerald-400 font-bold block mb-1">Recommended Action:</span>
                 {selectedCentre.recommendedAction}
               </div>
             </div>
 
             <button
-              type="button"
-              onClick={() => {
-                onSelectCentre(selectedCentre.id);
-                onOpenOperationalDashboard?.(selectedCentre.id);
-              }}
-              className="mt-4 w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-2.5 rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+              onClick={() => onSelectCentre(selectedCentre.id)}
+              className="mt-4 w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs py-2.5 rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
               Open Operational Dashboard
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         ) : (
-          <div className="bg-[#0b1311]/90 rounded-xl p-4 border border-emerald-800/60 flex items-center justify-center text-xs text-emerald-400">
+          <div className="bg-slate-50 dark:bg-[#0b0f19] rounded-xl p-4 border border-slate-200 dark:border-[#26334d] flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
             Click any marker on the map to inspect live centre metrics.
           </div>
         )}

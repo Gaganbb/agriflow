@@ -201,7 +201,6 @@ export class SlotEngine {
       case 'QUANTITY': {
         let qtl = 35;
         if (inputKey === '1') qtl = 15;
-        else if (inputKey === '2') qtl = 35;
         else if (inputKey === '3') qtl = 75;
         else if (parseInt(inputKey) > 0) qtl = parseInt(inputKey);
 

@@ -3,10 +3,7 @@ export interface MockSMSLog {
   recipientPhone: string;
   message: string;
   timestamp: string;
-  status: 'SENT' | 'DELIVERED' | 'FAILED';
-  deliveredVia?: 'TWILIO' | 'MOCK_ADAPTER';
-  externalSid?: string;
-  deliveryError?: string;
+  status: 'SENT' | 'DELIVERED';
 }
 
 export interface MockIVRLog {

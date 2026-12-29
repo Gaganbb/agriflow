@@ -10,13 +10,14 @@
     "build": "tsc -b && vite build",
     "start": "tsx server/index.ts",
     "test:api": "tsx server/testApi.ts",
-    "lint": "oxlint",
+    "lint": "oxlint src server",
     "preview": "vite preview"
   },
   "dependencies": {
     "@prisma/client": "^7.10.0",
     "cors": "^2.8.6",
     "express": "^5.2.1",
+    "html5-qrcode": "^2.3.8",
     "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.47.0",

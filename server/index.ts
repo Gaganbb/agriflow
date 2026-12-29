@@ -7,66 +7,58 @@ import { QueueEngine } from './services/queueEngine.js';
 import { SlotEngine, type IvrSessionState } from './services/slotEngine.js';
 import { SimulationEngine } from './services/simulationEngine.js';
 import { GovernmentIntegrationAdapter } from './services/governmentAdapters.js';
-import {
-  loadDotEnv,
-  getTwilioSpeechConfig,
-  buildTwimlGatherResponse,
-  buildTwimlHangupResponse,
-  dispatchSms,
-  getTelephonyStatus,
-} from './services/telephonyService.js';
-
-loadDotEnv();
 
 const app = express();
 app.use(cors());
 app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
 
 const PORT = Number(process.env.PORT) || 5000;
 
-export interface OperatorQueueItem {
-  token: string;
-  farmer: string;
-  crop: string;
-  qtl: number;
-  stage: string;
-  wait: string;
-  status: string;
-  channel?: 'APP' | 'CALL_IVR' | 'OPERATOR_DESK';
-  callerPhone?: string;
-  centreId?: string;
-  recommendedDeparture?: string;
-  createdAt?: string;
+app.get('/api/health', (_req, res) => {
+  return res.json({ ok: true, service: 'agriflow-api', timestamp: new Date().toISOString() });
+});
+
+// Helper: convert rupee amount to Indian words
+function numberToIndianWords(num: number): string {
+  const n = Math.round(Math.max(0, num));
+  if (n === 0) return 'Zero Rupees Only';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+    'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+  const twoDigits = (x: number): string => {
+    if (x < 20) return ones[x];
+    const t = tens[Math.floor(x / 10)];
+    const o = ones[x % 10];
+    return o ? `${t}-${o}` : t;
+  };
+  const threeDigits = (x: number): string => {
+    const h = Math.floor(x / 100);
+    const rem = x % 100;
+    if (h && rem) return `${ones[h]} Hundred ${twoDigits(rem)}`;
+    if (h) return `${ones[h]} Hundred`;
+    return twoDigits(rem);
+  };
+
+  const parts: string[] = [];
+  let rem = n;
+  const crore = Math.floor(rem / 10000000);
+  rem %= 10000000;
+  const lakh = Math.floor(rem / 100000);
+  rem %= 100000;
+  const thousand = Math.floor(rem / 1000);
+  rem %= 1000;
+  if (crore) parts.push(`${twoDigits(crore)} Crore`);
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+  if (rem) parts.push(threeDigits(rem));
+  return `${parts.join(' ')} Rupees Only`;
 }
-
-export interface LiveCallRecord {
-  callSid: string;
-  callerPhone: string;
-  provider: string;
-  step: string;
-  language: string;
-  crop?: string;
-  quantityQtl?: number;
-  transportMode?: string;
-  tokenNumber?: string;
-  callStatus: string;
-  updatedAt: string;
-}
-
-const operatorQueue: OperatorQueueItem[] = [
-  { token: 'A124', farmer: 'Ramesh Gowda', crop: 'Wheat', qtl: 35.0, stage: 'QUALITY', wait: '14 min', status: 'WAITING', channel: 'APP', centreId: 'c7' },
-  { token: 'A121', farmer: 'Basavaraj Patil', crop: 'Wheat', qtl: 18.0, stage: 'AUTHENTICATION', wait: '8 min', status: 'VERIFIED', channel: 'APP', centreId: 'c7' },
-  { token: 'A122', farmer: 'Chennappa Y', crop: 'Organic Soy', qtl: 25.0, stage: 'WEIGHMENT', wait: '22 min', status: 'PROCESSING', channel: 'CALL_IVR', centreId: 'c7' },
-  { token: 'A123', farmer: 'Siddappa K', crop: 'Wheat', qtl: 10.0, stage: 'WEIGHMENT', wait: '5 min', status: 'PROCESSING', channel: 'APP', centreId: 'c7' },
-];
-
-const liveCallLogs = new Map<string, LiveCallRecord>();
 
 // SSE Realtime Event Stream
-let sseClients: Array<{ id: number; res: express.Response }> = [];
+let sseClients: any[] = [];
 
-function broadcastRealtimeUpdate(type: string, payload: unknown) {
+function broadcastRealtimeUpdate(type: string, payload: any) {
   const data = JSON.stringify({ type, payload, timestamp: new Date().toISOString() });
   sseClients.forEach((client) => {
     try {
@@ -77,43 +69,17 @@ function broadcastRealtimeUpdate(type: string, payload: unknown) {
   });
 }
 
-// Healthcheck endpoint for Railway / Render / uptime monitors
-app.get('/api/health', (_req, res) => {
-  return res.json({ ok: true, service: 'agriflow-api', timestamp: new Date().toISOString() });
-});
-
 // SSE Endpoint
 app.get('/api/realtime/stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
 
-  const clientId = Date.now() + Math.floor(Math.random() * 1000);
+  const clientId = Date.now();
   const newClient = { id: clientId, res };
   sseClients.push(newClient);
 
-  res.write(
-    `data: ${JSON.stringify({
-      type: 'CONNECTED',
-      payload: {
-        telephony: getTelephonyStatus(),
-        activeCalls: Array.from(liveCallLogs.values()).slice(0, 10),
-        queueLength: operatorQueue.length,
-      },
-      timestamp: new Date().toISOString(),
-    })}\n\n`
-  );
-
-  const keepAlive = setInterval(() => {
-    try {
-      res.write(': keepalive\n\n');
-    } catch {
-      clearInterval(keepAlive);
-    }
-  }, 25000);
-
   req.on('close', () => {
-    clearInterval(keepAlive);
     sseClients = sseClients.filter((c) => c.id !== clientId);
   });
 });
@@ -201,184 +167,37 @@ app.get('/api/centres/:id/queue', (req, res) => {
 // IVR Active Sessions Store
 const ivrSessions = new Map<string, IvrSessionState>();
 
-function upsertQueueItemFromBooking(booking: {
-  tokenNumber: string;
-  crop: string;
-  expectedQuantity: number;
-  centreId: string;
-  bookingChannel?: 'APP' | 'CALL_IVR' | 'OPERATOR_DESK';
-  callerPhone?: string;
-  recommendedDepartureTime: string;
-  createdAt: string;
-}): OperatorQueueItem {
-  const existingIdx = operatorQueue.findIndex((q) => q.token === booking.tokenNumber);
-  const item: OperatorQueueItem = {
-    token: booking.tokenNumber,
-    farmer: booking.callerPhone
-      ? `Phone Caller (${booking.callerPhone})`
-      : `Farmer (${booking.tokenNumber})`,
-    crop: booking.crop,
-    qtl: booking.expectedQuantity,
-    stage: 'AUTHENTICATION',
-    wait: '0 min',
-    status: booking.bookingChannel === 'CALL_IVR' ? 'PHONE_BOOKED' : 'BOOKED',
-    channel: booking.bookingChannel || 'APP',
-    callerPhone: booking.callerPhone,
-    centreId: booking.centreId,
-    recommendedDeparture: booking.recommendedDepartureTime,
-    createdAt: booking.createdAt,
-  };
-
-  if (existingIdx >= 0) {
-    operatorQueue[existingIdx] = item;
-  } else {
-    operatorQueue.unshift(item);
-  }
-  return item;
-}
-
-async function finalizeIvrBooking(session: IvrSessionState, providerLabel: string) {
-  const slot =
-    dbInMemory.slots.find((s) => s.id === session.selectedSlotId) ||
-    dbInMemory.slots[2] ||
-    dbInMemory.slots[0];
-  const qtl = session.quantityQtl || 35;
-  const mode = session.transportMode || 'bike';
-  const travelTime = QueueEngine.calculateTravelTimeMinutes(18, mode);
-  const recommendedDep = QueueEngine.calculateDepartureTime(`${slot.startTime} AM`, travelTime);
-
-  const callBooking = {
-    id: `b_${Date.now()}`,
-    tokenNumber: session.tokenNumber!,
-    farmerId: 'f1',
-    centreId: session.centreId || 'c7',
-    slotId: slot.id,
-    crop: session.crop || 'Wheat',
-    expectedQuantity: qtl,
-    workloadUnits: QueueEngine.calculateWorkloadUnits(qtl),
-    status: 'BOOKED',
-    qrCode: `AGRIFLOW-TOKEN-${session.tokenNumber}`,
-    travelMode: mode,
-    estimatedTravelTimeMinutes: travelTime,
-    recommendedDepartureTime: recommendedDep,
-    createdAt: new Date().toISOString(),
-    bookingChannel: 'CALL_IVR' as const,
-    language: session.language,
-    callerPhone: session.callerPhone,
-    slotWindow: `${slot.startTime} – ${slot.endTime}`,
-  };
-
-  dbInMemory.bookings.push(callBooking);
-  slot.bookedCapacityQtl += qtl;
-  slot.bookedFarmers += 1;
-
-  const queueItem = upsertQueueItemFromBooking(callBooking);
-
-  const smsBody = `[AGRI-FLOW ${providerLabel}] Token ${session.tokenNumber} Confirmed! Crop: ${callBooking.crop} (${qtl} qtl), Slot: ${slot.startTime}-${slot.endTime}. Leave home by ${recommendedDep}.`;
-  const smsResult = await dispatchSms(session.callerPhone, smsBody);
-
-  const ivrLog = GovernmentIntegrationAdapter.simulateIVRQuery(
-    session.callerPhone,
-    session.tokenNumber!,
-    operatorQueue.length,
-    travelTime,
-    recommendedDep
-  );
-
-  broadcastRealtimeUpdate('BOOKING_CREATED', callBooking);
-  broadcastRealtimeUpdate('QUEUE_UPDATED', { queue: operatorQueue, item: queueItem });
-  broadcastRealtimeUpdate('SMS_SENT', smsResult.log);
-  broadcastRealtimeUpdate('IVR_LOGGED', ivrLog);
-
-  return { callBooking, queueItem, smsResult, ivrLog };
-}
-
-function recordCallState(
-  callSid: string,
-  session: IvrSessionState,
-  provider: string,
-  callStatus: string
-): LiveCallRecord {
-  const record: LiveCallRecord = {
-    callSid,
-    callerPhone: session.callerPhone,
-    provider,
-    step: session.step,
-    language: session.language,
-    crop: session.crop,
-    quantityQtl: session.quantityQtl,
-    transportMode: session.transportMode,
-    tokenNumber: session.tokenNumber,
-    callStatus,
-    updatedAt: new Date().toISOString(),
-  };
-  liveCallLogs.set(callSid, record);
-  return record;
-}
-
-// OPERATOR QUEUE ENDPOINTS
-app.get('/api/operator/queue', (_req, res) => {
-  return res.json(operatorQueue);
-});
-
-app.post('/api/operator/queue/:token/advance', (req, res) => {
-  const token = req.params.token.trim().toUpperCase();
-  const { stage, status, farmer, crop, qtl } = req.body as {
-    stage?: string;
-    status?: string;
-    farmer?: string;
-    crop?: string;
-    qtl?: number;
-  };
-
-  const existing = operatorQueue.find((q) => q.token.toUpperCase() === token);
-  if (existing) {
-    if (stage) existing.stage = stage;
-    if (status) existing.status = status;
-    broadcastRealtimeUpdate('QUEUE_UPDATED', { queue: operatorQueue, item: existing });
-    return res.json(existing);
-  }
-
-  const created: OperatorQueueItem = {
-    token,
-    farmer: farmer || `Farmer (${token})`,
-    crop: crop || 'Wheat',
-    qtl: qtl ?? 25.0,
-    stage: stage || 'QUALITY',
-    wait: '0 min',
-    status: status || 'CHECKED_IN',
-    channel: 'OPERATOR_DESK',
-    centreId: 'c7',
-    createdAt: new Date().toISOString(),
-  };
-  operatorQueue.unshift(created);
-  broadcastRealtimeUpdate('QUEUE_UPDATED', { queue: operatorQueue, item: created });
-  return res.json(created);
-});
-
 // BOOKING ENDPOINTS
-app.post('/api/bookings', async (req, res) => {
-  const { farmerId, centreId, slotId, crop, expectedQuantity, travelMode, channel, language, phone, distanceKm } = req.body;
-  const slot =
-    dbInMemory.slots.find((s) => s.id.toLowerCase() === String(slotId || '').toLowerCase()) ||
-    dbInMemory.slots[0];
+app.post('/api/bookings', (req, res) => {
+  const { farmerId, centreId, slotId, crop, expectedQuantity, travelMode, channel, language, phone, distanceKm, tokenNumber: requestedToken } = req.body;
+  const slot = dbInMemory.slots.find((s) => s.id.toLowerCase() === (slotId || '').toLowerCase()) || dbInMemory.slots[0];
   const qtl = parseFloat(expectedQuantity || '35');
   const mode = travelMode || 'bike';
   const dist = parseFloat(distanceKm || '18');
 
-  const capacityCheck = SlotEngine.evaluateSlotCapacity(slot, dbInMemory.slots, qtl, mode, qtl <= 15);
-  if (!capacityCheck.isAvailable) {
-    return res.status(400).json({ error: 'Slot capacity exceeded', capacityCheck });
+  // Generate or sanitize tokenNumber
+  let tokenNumber = requestedToken ? requestedToken.toString().trim().toUpperCase() : '';
+  if (tokenNumber) {
+    tokenNumber = tokenNumber.replace(/^AGRIFLOW-TOKEN-/i, '').replace(/^TOKEN-/i, '');
+  }
+  if (!tokenNumber) {
+    let candidate = `A${Math.floor(150 + Math.random() * 850)}`;
+    while (dbInMemory.bookings.some((b) => b.tokenNumber === candidate)) {
+      candidate = `A${Math.floor(150 + Math.random() * 850)}`;
+    }
+    tokenNumber = candidate;
   }
 
-  const tokenNumber = `A${Math.floor(150 + Math.random() * 850)}`;
   const workloadUnits = QueueEngine.calculateWorkloadUnits(qtl);
   const travelTime = QueueEngine.calculateTravelTimeMinutes(dist, mode);
   const recommendedDep = QueueEngine.calculateDepartureTime(`${slot.startTime} AM`, travelTime);
   const recipientPhone = phone || '+91 98765 43210';
+  const ackNo = `ACK-2026-${tokenNumber.replace(/\D/g, '') || Math.floor(1000 + Math.random() * 9000)}`;
 
+  // Avoid duplicate key if retried
+  const existingIdx = dbInMemory.bookings.findIndex((b) => b.tokenNumber === tokenNumber);
   const newBooking = {
-    id: `b_${Date.now()}`,
+    id: existingIdx >= 0 ? dbInMemory.bookings[existingIdx].id : `b_${Date.now()}`,
     tokenNumber,
     farmerId: farmerId || 'f1',
     centreId: centreId || 'c7',
@@ -386,58 +205,118 @@ app.post('/api/bookings', async (req, res) => {
     crop: crop || 'Wheat',
     expectedQuantity: qtl,
     workloadUnits,
-    status: 'BOOKED',
+    status: 'WAITING',
+    paymentStatus: 'PAYMENT_PENDING',
+    acknowledgementNo: ackNo,
     qrCode: `AGRIFLOW-TOKEN-${tokenNumber}`,
     travelMode: mode,
     estimatedTravelTimeMinutes: travelTime,
     recommendedDepartureTime: recommendedDep,
     createdAt: new Date().toISOString(),
-    bookingChannel: (channel as 'APP' | 'CALL_IVR' | 'OPERATOR_DESK') || 'APP',
-    language: (language as 'kn' | 'en' | 'hi') || 'kn',
+    bookingChannel: (channel as any) || 'APP',
+    language: (language as any) || 'kn',
     callerPhone: recipientPhone,
-    slotWindow: `${slot.startTime} – ${slot.endTime}`,
   };
 
-  dbInMemory.bookings.push(newBooking);
-  slot.bookedCapacityQtl += qtl;
-  slot.bookedFarmers += 1;
+  if (existingIdx >= 0) {
+    dbInMemory.bookings[existingIdx] = newBooking;
+  } else {
+    dbInMemory.bookings.push(newBooking);
+    slot.bookedCapacityQtl += qtl;
+    slot.bookedFarmers += 1;
+  }
 
-  const queueItem = upsertQueueItemFromBooking(newBooking);
+  // Ensure Queue Entry exists
+  let queueEntry = dbInMemory.queueEntries.find((q) => q.bookingId === newBooking.id);
+  if (!queueEntry) {
+    queueEntry = {
+      id: `q_${Date.now()}`,
+      bookingId: newBooking.id,
+      centreId: newBooking.centreId,
+      currentStage: 'ENTRY_GATE',
+      queuePosition: dbInMemory.queueEntries.filter((q) => q.centreId === newBooking.centreId).length + 1,
+      estimatedWaitMinutes: 20,
+      status: 'WAITING',
+    };
+    dbInMemory.queueEntries.push(queueEntry);
+  }
 
-  const smsResult = await dispatchSms(
+  // Ensure Payment Transaction exists for this token
+  const existingPayment = dbInMemory.payments.find((p) => p.tokenNumber === tokenNumber);
+  if (!existingPayment) {
+    const ratePerQtl = crop?.toLowerCase().includes('soy') ? 4892 : (crop?.toLowerCase().includes('paddy') ? 2300 : 2275);
+    const grossAmount = Math.round(qtl * ratePerQtl);
+    const newPayment = {
+      id: `pay_${Date.now()}`,
+      receiptNumber: `RCP-2026-${tokenNumber.replace(/\D/g, '') || '9021'}`,
+      tokenNumber,
+      bookingId: newBooking.id,
+      farmerId: farmerId || 'f1',
+      farmerName: 'Ramesh Gowda',
+      farmerRefId: 'FAR-KAR-89210',
+      phone: recipientPhone,
+      crop: crop || 'Wheat',
+      grossWeightQtl: qtl + 7.0,
+      tareWeightQtl: 7.0,
+      netWeightQtl: qtl,
+      ratePerQtl,
+      grossAmount,
+      deductions: 0,
+      finalAmount: grossAmount,
+      status: 'PENDING' as const,
+      paymentMethod: 'Aadhaar Enabled Payment System (AePS) / Direct Benefit Transfer (DBT)',
+      bankName: 'Canara Bank (Kembhavi Branch)',
+      bankAccountMasked: 'XXXX XXXX 9021',
+      ifscCode: 'CNRB0001234',
+      transactionRefId: `TXN-DBT-2026-${tokenNumber}`,
+      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      qualityGrade: 'Grade-A Milling',
+      moisturePercent: 11.8,
+      foreignMatterPercent: 0.6,
+      timeline: {
+        procurementCompleted: false,
+        amountCalculated: false,
+        paymentInitiated: false,
+        paymentProcessing: false,
+        paymentCompleted: false,
+      },
+    };
+    dbInMemory.payments.push(newPayment);
+  }
+
+  GovernmentIntegrationAdapter.sendMockSMS(
     recipientPhone,
     `Booking Confirmed (${channel || 'APP'})! Token ${tokenNumber}. Window: ${slot.startTime}-${slot.endTime}. Recommended departure: ${recommendedDep}.`
   );
 
   if (channel === 'CALL_IVR') {
-    const ivrLog = GovernmentIntegrationAdapter.simulateIVRQuery(
+    GovernmentIntegrationAdapter.simulateIVRQuery(
       recipientPhone,
       tokenNumber,
-      operatorQueue.length,
+      5,
       travelTime,
       recommendedDep
     );
-    broadcastRealtimeUpdate('IVR_LOGGED', ivrLog);
   }
 
   broadcastRealtimeUpdate('BOOKING_CREATED', newBooking);
-  broadcastRealtimeUpdate('QUEUE_UPDATED', { queue: operatorQueue, item: queueItem });
-  broadcastRealtimeUpdate('SMS_SENT', smsResult.log);
-  return res.json(newBooking);
+  return res.json({
+    success: true,
+    ...newBooking,
+  });
 });
 
-// IVR CALL BOOKING ENDPOINTS (In-App Simulator)
+// IVR CALL BOOKING ENDPOINTS
 app.post('/api/bookings/call/session', (req, res) => {
   const { callerPhone, centreId } = req.body;
   const phone = callerPhone || '+91 98765 43210';
   const session = SlotEngine.startIvrSession(phone, centreId || 'c7');
   ivrSessions.set(session.sessionId, session);
-  const callRecord = recordCallState(session.sessionId, session, 'WEB_SIMULATOR', 'in-progress');
-  broadcastRealtimeUpdate('CALL_STARTED', callRecord);
   return res.json(session);
 });
 
-app.post('/api/bookings/call/step', async (req, res) => {
+app.post('/api/bookings/call/step', (req, res) => {
   const { sessionId, inputKey } = req.body;
   const session = ivrSessions.get(sessionId);
   if (!session) {
@@ -447,145 +326,673 @@ app.post('/api/bookings/call/step', async (req, res) => {
   const updatedSession = SlotEngine.processIvrStep(session, inputKey?.toString() || '1', dbInMemory.slots);
   ivrSessions.set(sessionId, updatedSession);
 
+  // If completed, register booking automatically
   if (updatedSession.step === 'COMPLETED' && updatedSession.tokenNumber) {
-    const { callBooking } = await finalizeIvrBooking(updatedSession, 'IVR Toll-Free 1800');
-    const callRecord = recordCallState(sessionId, updatedSession, 'WEB_SIMULATOR', 'completed');
-    broadcastRealtimeUpdate('CALL_STEP', callRecord);
+    const slot = dbInMemory.slots.find((s) => s.id === updatedSession.selectedSlotId) || dbInMemory.slots[2] || dbInMemory.slots[0];
+    const qtl = updatedSession.quantityQtl || 35;
+    const mode = updatedSession.transportMode || 'bike';
+    const travelTime = QueueEngine.calculateTravelTimeMinutes(18, mode);
+    const recommendedDep = QueueEngine.calculateDepartureTime(`${slot.startTime} AM`, travelTime);
+
+    const callBooking = {
+      id: `b_${Date.now()}`,
+      tokenNumber: updatedSession.tokenNumber,
+      farmerId: 'f1',
+      centreId: updatedSession.centreId || 'c7',
+      slotId: slot.id,
+      crop: updatedSession.crop || 'Wheat',
+      expectedQuantity: qtl,
+      workloadUnits: QueueEngine.calculateWorkloadUnits(qtl),
+      status: 'WAITING',
+      paymentStatus: 'PAYMENT_PENDING',
+      acknowledgementNo: `ACK-2026-${updatedSession.tokenNumber.replace(/\D/g, '') || '9021'}`,
+      qrCode: `AGRIFLOW-TOKEN-${updatedSession.tokenNumber}`,
+      travelMode: mode,
+      estimatedTravelTimeMinutes: travelTime,
+      recommendedDepartureTime: recommendedDep,
+      createdAt: new Date().toISOString(),
+      bookingChannel: 'CALL_IVR' as const,
+      language: updatedSession.language,
+      callerPhone: updatedSession.callerPhone,
+    };
+
+    dbInMemory.bookings.push(callBooking);
+    slot.bookedCapacityQtl += qtl;
+    slot.bookedFarmers += 1;
+
+    // Ensure Queue Entry exists
+    const callQueueEntry = {
+      id: `q_${Date.now()}`,
+      bookingId: callBooking.id,
+      centreId: callBooking.centreId,
+      currentStage: 'ENTRY_GATE',
+      queuePosition: dbInMemory.queueEntries.filter((q) => q.centreId === callBooking.centreId).length + 1,
+      estimatedWaitMinutes: 20,
+      status: 'WAITING',
+    };
+    dbInMemory.queueEntries.push(callQueueEntry);
+
+    // Ensure Payment Transaction exists
+    const ratePerQtl = (callBooking.crop || '').toLowerCase().includes('soy') ? 4892 : ((callBooking.crop || '').toLowerCase().includes('paddy') ? 2300 : 2275);
+    const grossAmount = Math.round(qtl * ratePerQtl);
+    const callPayment = {
+      id: `pay_${Date.now()}`,
+      receiptNumber: `RCP-2026-${updatedSession.tokenNumber.replace(/\D/g, '') || '9021'}`,
+      tokenNumber: updatedSession.tokenNumber,
+      bookingId: callBooking.id,
+      farmerId: 'f1',
+      farmerName: 'Ramesh Gowda',
+      farmerRefId: 'FAR-KAR-89210',
+      phone: updatedSession.callerPhone,
+      crop: callBooking.crop,
+      grossWeightQtl: qtl + 7.0,
+      tareWeightQtl: 7.0,
+      netWeightQtl: qtl,
+      ratePerQtl,
+      grossAmount,
+      deductions: 0,
+      finalAmount: grossAmount,
+      status: 'PENDING' as const,
+      paymentMethod: 'Aadhaar Enabled Payment System (AePS) / Direct Benefit Transfer (DBT)',
+      bankName: 'Canara Bank (Kembhavi Branch)',
+      bankAccountMasked: 'XXXX XXXX 9021',
+      ifscCode: 'CNRB0001234',
+      transactionRefId: `TXN-DBT-2026-${updatedSession.tokenNumber}`,
+      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      qualityGrade: 'Grade-A Milling',
+      moisturePercent: 11.8,
+      foreignMatterPercent: 0.6,
+      timeline: {
+        procurementCompleted: false,
+        amountCalculated: false,
+        paymentInitiated: false,
+        paymentProcessing: false,
+        paymentCompleted: false,
+      },
+    };
+    dbInMemory.payments.push(callPayment);
+
+    GovernmentIntegrationAdapter.sendMockSMS(
+      updatedSession.callerPhone,
+      `[IVR Toll-Free 1800] Token ${updatedSession.tokenNumber} Confirmed. Crop: ${updatedSession.crop} (${qtl} qtl). Departure: ${recommendedDep}.`
+    );
+
+    GovernmentIntegrationAdapter.simulateIVRQuery(
+      updatedSession.callerPhone,
+      updatedSession.tokenNumber,
+      4,
+      travelTime,
+      recommendedDep
+    );
+
+    broadcastRealtimeUpdate('BOOKING_CREATED', callBooking);
     return res.json({ session: updatedSession, booking: callBooking });
   }
 
-  const callRecord = recordCallState(sessionId, updatedSession, 'WEB_SIMULATOR', 'in-progress');
-  broadcastRealtimeUpdate('CALL_STEP', callRecord);
   return res.json({ session: updatedSession });
 });
 
-// REAL-WORLD TELEPHONY WEBHOOKS (Twilio Voice TwiML + Generic Exotel/SIP)
-app.get('/api/telephony/status', (_req, res) => {
+// ================= TOKEN VALIDATION & SCANNER APIS =================
+
+app.get('/api/tokens/validate/:tokenNumber', (req, res) => {
+  const rawToken = req.params.tokenNumber ? decodeURIComponent(req.params.tokenNumber).trim() : '';
+
+  // 1. Check for invalid format
+  if (!rawToken || rawToken.length < 2) {
+    return res.status(400).json({
+      isValid: false,
+      valid: false,
+      error: 'Invalid or unsupported QR code.',
+      scannedValue: rawToken,
+    });
+  }
+
+  let cleanToken = rawToken.trim();
+  if (cleanToken.includes('/token/')) {
+    cleanToken = cleanToken.split('/token/')[1]?.split(/[?#/]/)[0] || cleanToken;
+  } else if (cleanToken.includes('token=')) {
+    cleanToken = cleanToken.split('token=')[1]?.split('&')[0] || cleanToken;
+  }
+
+  cleanToken = cleanToken
+    .replace(/^AGRIFLOW-TOKEN-/i, '')
+    .replace(/^AGRIFLOW-RECEIPT-/i, '')
+    .replace(/^TOKEN-/i, '')
+    .trim()
+    .toUpperCase();
+
+  if (cleanToken.includes('-RCP-')) {
+    cleanToken = cleanToken.split('-RCP-')[0].trim();
+  }
+
+  // Basic alphanumeric check for token identifier
+  if (!/^[A-Z0-9_-]{2,30}$/i.test(cleanToken)) {
+    return res.status(400).json({
+      isValid: false,
+      valid: false,
+      error: 'Invalid or unsupported QR code.',
+      scannedValue: rawToken,
+    });
+  }
+
+  const booking = dbInMemory.bookings.find(
+    (b) =>
+      b.tokenNumber.toUpperCase() === cleanToken ||
+      b.tokenNumber.toUpperCase() === rawToken.toUpperCase() ||
+      b.qrCode.toUpperCase() === rawToken.toUpperCase()
+  );
+
+  if (!booking) {
+    return res.status(404).json({
+      isValid: false,
+      valid: false,
+      error: `Token "${cleanToken}" not found. Please verify the token and try again.`,
+      scannedValue: rawToken,
+    });
+  }
+
+  // Check if token has expired
+  if (booking.status === 'EXPIRED') {
+    return res.status(410).json({
+      isValid: false,
+      valid: false,
+      isExpired: true,
+      error: 'This token has expired.',
+      tokenNumber: booking.tokenNumber,
+      scannedValue: rawToken,
+    });
+  }
+
+  const farmer = dbInMemory.farmers.find((f) => f.id === booking.farmerId) || dbInMemory.farmers[0];
+  const user = dbInMemory.users.find((u) => u.id === farmer?.userId) || { name: 'Ramesh Gowda', phone: '+91 98765 43210' };
+  const centre = dbInMemory.centres.find((c) => c.id === booking.centreId) || dbInMemory.centres[0];
+  const slot = dbInMemory.slots.find((s) => s.id === booking.slotId) || dbInMemory.slots[0];
+  const queueEntry = dbInMemory.queueEntries.find((q) => q.bookingId === booking.id);
+
   return res.json({
-    ...getTelephonyStatus(),
-    activeCallsCount: Array.from(liveCallLogs.values()).filter((c) => c.callStatus === 'in-progress').length,
-    recentCalls: Array.from(liveCallLogs.values()).slice(0, 10),
+    isValid: true,
+    valid: true,
+    tokenNumber: booking.tokenNumber,
+    scannedValue: rawToken,
+    booking: {
+      id: booking.id,
+      tokenNumber: booking.tokenNumber,
+      crop: booking.crop,
+      cropType: booking.crop,
+      expectedQuantity: booking.expectedQuantity,
+      quantityQtl: booking.expectedQuantity,
+      status: booking.status,
+      currentStage: queueEntry?.currentStage || 'ENTRY_GATE',
+      paymentStatus: booking.paymentStatus || 'PAYMENT_PENDING',
+      appointmentDate: 'Today, 23 Sep 2026',
+      slotTime: `${slot.startTime} – ${slot.endTime}`,
+      queuePosition: queueEntry?.queuePosition ?? 4,
+      estimatedWaitMinutes: queueEntry?.estimatedWaitMinutes ?? 28,
+      recommendedDepartureTime: booking.recommendedDepartureTime || '10:12 AM',
+      travelMode: booking.travelMode,
+      centreId: centre.id,
+      centreName: centre.name,
+      centreCode: centre.code,
+      district: centre.district,
+      state: centre.state,
+      qrCode: booking.qrCode,
+      acknowledgementNo: booking.acknowledgementNo || `ACK-2026-${booking.tokenNumber.replace(/\D/g, '') || '8921'}`,
+      createdAt: booking.createdAt,
+    },
+    farmer: {
+      id: farmer?.id || 'f1',
+      name: user.name,
+      farmerRefId: farmer?.farmerRefId || 'FAR-KAR-89210',
+      phone: farmer && user ? user.phone : booking.callerPhone || '+91 98765 43210',
+      village: farmer?.village || 'Kembhavi',
+      district: farmer?.district || 'Yadgir',
+      state: farmer?.state || 'Karnataka',
+      bankRefId: farmer?.bankRefId || 'DBT-BANK-ACC-9021',
+      aadhaarMasked: 'XXXX-XXXX-4321',
+    },
   });
 });
 
-app.get('/api/telephony/calls', (_req, res) => {
-  return res.json(Array.from(liveCallLogs.values()));
-});
-
-app.post('/api/telephony/sms/test', async (req, res) => {
-  const { to, message } = req.body as { to?: string; message?: string };
-  const target = to?.trim() || process.env.TWILIO_PHONE_NUMBER || '+919141445421';
-  const body = message?.trim() || 'AGRI-FLOW Test SMS: Twilio SMS gateway is connected.';
-  const result = await dispatchSms(target, body);
-  broadcastRealtimeUpdate('SMS_SENT', result.log);
-  return res.json(result);
-});
-
-app.all('/api/telephony/twilio/voice', async (req, res) => {
-  const params = { ...req.query, ...req.body } as Record<string, string | undefined>;
-  const callSid = params.CallSid || `twilio_${Date.now()}`;
-  const isOutbound = params.Direction?.startsWith('outbound');
-  const callerPhone = (isOutbound ? params.To : params.From) || params.From || params.To || '+91 98765 43210';
-  const digits = params.Digits?.trim();
-  const centreId = params.centreId || 'c7';
-
-  const baseUrl = process.env.PUBLIC_BASE_URL ? process.env.PUBLIC_BASE_URL.replace(/\/$/, '') : '';
-  const actionUrl = `${baseUrl}/api/telephony/twilio/voice?centreId=${encodeURIComponent(centreId)}`;
-
-  let session = ivrSessions.get(callSid);
-  if (!session) {
-    session = SlotEngine.startIvrSession(callerPhone, centreId);
-    ivrSessions.set(callSid, session);
-    const callRecord = recordCallState(callSid, session, 'TWILIO_VOICE', 'in-progress');
-    broadcastRealtimeUpdate('CALL_STARTED', callRecord);
-
-    const speech = getTwilioSpeechConfig(session);
-    res.type('text/xml');
-    return res.send(buildTwimlGatherResponse({ ...speech, actionUrl }));
+app.post('/api/tokens/update-status', (req, res) => {
+  const { tokenNumber, status, stage } = req.body;
+  if (!tokenNumber || !status) {
+    return res.status(400).json({ error: 'tokenNumber and status are required' });
   }
 
-  if (!digits) {
-    const speech = getTwilioSpeechConfig(session);
-    res.type('text/xml');
-    return res.send(buildTwimlGatherResponse({ ...speech, actionUrl }));
+  const cleanToken = tokenNumber.replace(/^AGRIFLOW-TOKEN-/i, '').replace(/^TOKEN-/i, '').trim().toUpperCase();
+  const booking = dbInMemory.bookings.find((b) => b.tokenNumber.toUpperCase() === cleanToken);
+
+  if (!booking) {
+    return res.status(404).json({ error: `Token "${tokenNumber}" not found` });
   }
 
-  const updatedSession = SlotEngine.processIvrStep(session, digits, dbInMemory.slots);
-  ivrSessions.set(callSid, updatedSession);
-
-  if (updatedSession.step === 'COMPLETED' && updatedSession.tokenNumber) {
-    await finalizeIvrBooking(updatedSession, 'TWILIO_VOICE');
-    const callRecord = recordCallState(callSid, updatedSession, 'TWILIO_VOICE', 'completed');
-    broadcastRealtimeUpdate('CALL_STEP', callRecord);
-    ivrSessions.delete(callSid);
-
-    const speech = getTwilioSpeechConfig(updatedSession);
-    res.type('text/xml');
-    return res.send(buildTwimlHangupResponse(speech));
+  booking.status = status;
+  if (status === 'COMPLETED') {
+    booking.paymentStatus = 'PAYMENT_COMPLETED';
+  } else if (status === 'WEIGHMENT' || status === 'DOCUMENTATION') {
+    booking.paymentStatus = 'DBT_VERIFIED';
   }
 
-  const callRecord = recordCallState(callSid, updatedSession, 'TWILIO_VOICE', 'in-progress');
-  broadcastRealtimeUpdate('CALL_STEP', callRecord);
+  // Update queue entry
+  const queueEntry = dbInMemory.queueEntries.find((q) => q.bookingId === booking.id);
+  if (queueEntry) {
+    queueEntry.status = status;
+    if (stage) queueEntry.currentStage = stage;
+    if (status === 'COMPLETED') queueEntry.queuePosition = 0;
+  }
 
-  const speech = getTwilioSpeechConfig(updatedSession);
-  res.type('text/xml');
-  return res.send(buildTwimlGatherResponse({ ...speech, actionUrl }));
+  // Send contextual SMS
+  const phone = booking.callerPhone || '+91 98765 43210';
+  if (status === 'ARRIVED') {
+    GovernmentIntegrationAdapter.sendMockSMS(
+      phone,
+      `Token ${booking.tokenNumber} Verified! Gate check-in confirmed at Kembhavi Procurement Centre. Proceed to Quality Inspection Bay.`
+    );
+  } else if (status === 'CALLED') {
+    GovernmentIntegrationAdapter.sendMockSMS(
+      phone,
+      `PRIORITY CALL: Token ${booking.tokenNumber}, please proceed immediately to Quality Inspection Counter 2.`
+    );
+  } else if (status === 'COMPLETED') {
+    GovernmentIntegrationAdapter.sendMockSMS(
+      phone,
+      `Procurement Complete! Token ${booking.tokenNumber}. Consignment: ${booking.crop} (${booking.expectedQuantity} qtl). DBT payout of Rs. ${(booking.expectedQuantity * 2275).toLocaleString()} processed.`
+    );
+  }
+
+  broadcastRealtimeUpdate('TOKEN_STATUS_UPDATED', {
+    tokenNumber: booking.tokenNumber,
+    status,
+    stage: stage || queueEntry?.currentStage,
+    paymentStatus: booking.paymentStatus,
+    booking,
+  });
+
+  return res.json({
+    success: true,
+    message: `Token ${booking.tokenNumber} status updated to ${status}`,
+    booking,
+    queueEntry,
+  });
 });
 
-app.post('/api/telephony/twilio/status', (req, res) => {
-  const { CallSid, CallStatus, From } = req.body as Record<string, string | undefined>;
-  if (CallSid) {
-    const existing = liveCallLogs.get(CallSid);
-    const updated: LiveCallRecord = existing
-      ? { ...existing, callStatus: CallStatus || existing.callStatus, updatedAt: new Date().toISOString() }
-      : {
-          callSid: CallSid,
-          callerPhone: From || 'Unknown',
-          provider: 'TWILIO_VOICE',
-          step: 'LANGUAGE',
-          language: 'en',
-          callStatus: CallStatus || 'completed',
-          updatedAt: new Date().toISOString(),
-        };
-    liveCallLogs.set(CallSid, updated);
-    broadcastRealtimeUpdate('CALL_STATUS', updated);
-    if (CallStatus && ['completed', 'failed', 'busy', 'no-answer', 'canceled'].includes(CallStatus)) {
-      ivrSessions.delete(CallSid);
+app.get('/api/tokens/:tokenNumber/acknowledgement', (req, res) => {
+  const rawToken = req.params.tokenNumber ? decodeURIComponent(req.params.tokenNumber).trim() : '';
+  let cleanToken = rawToken;
+  if (cleanToken.includes('/token/')) {
+    cleanToken = cleanToken.split('/token/')[1]?.split(/[?#/]/)[0] || cleanToken;
+  } else if (cleanToken.includes('token=')) {
+    cleanToken = cleanToken.split('token=')[1]?.split('&')[0] || cleanToken;
+  }
+
+  cleanToken = cleanToken
+    .replace(/^AGRIFLOW-TOKEN-/i, '')
+    .replace(/^AGRIFLOW-RECEIPT-/i, '')
+    .replace(/^TOKEN-/i, '')
+    .trim()
+    .toUpperCase();
+
+  if (cleanToken.includes('-RCP-')) {
+    cleanToken = cleanToken.split('-RCP-')[0].trim();
+  }
+
+  const booking = dbInMemory.bookings.find(
+    (b) =>
+      b.tokenNumber.toUpperCase() === cleanToken ||
+      b.tokenNumber.toUpperCase() === rawToken.toUpperCase() ||
+      b.qrCode.toUpperCase() === rawToken.toUpperCase()
+  );
+
+  if (!booking) {
+    return res.status(404).json({ error: `Acknowledgement not found for token ${rawToken}` });
+  }
+
+  const farmer = dbInMemory.farmers.find((f) => f.id === booking.farmerId) || dbInMemory.farmers[0];
+  const user = dbInMemory.users.find((u) => u.id === farmer?.userId) || { name: 'Ramesh Gowda', phone: '+91 98765 43210' };
+  const centre = dbInMemory.centres.find((c) => c.id === booking.centreId) || dbInMemory.centres[0];
+  const slot = dbInMemory.slots.find((s) => s.id === booking.slotId) || dbInMemory.slots[0];
+
+  return res.json({
+    acknowledgementNo: booking.acknowledgementNo || `ACK-2026-${booking.tokenNumber.replace(/\D/g, '') || '8921'}`,
+    tokenNumber: booking.tokenNumber,
+    issueDate: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    farmerName: user.name,
+    farmerId: farmer.farmerRefId,
+    phone: user.phone || booking.callerPhone,
+    village: farmer.village,
+    district: farmer.district,
+    state: farmer.state,
+    bankRefId: farmer.bankRefId,
+    centreName: centre.name,
+    centreCode: centre.code,
+    appointmentDate: '23 Sep 2026',
+    slotWindow: `${slot.startTime} – ${slot.endTime}`,
+    crop: booking.crop,
+    quantityQtl: booking.expectedQuantity,
+    travelMode: booking.travelMode,
+    recommendedDeparture: booking.recommendedDepartureTime,
+    status: booking.status,
+    paymentStatus: booking.paymentStatus || 'PAYMENT_PENDING',
+    qrData: booking.qrCode,
+  });
+});
+
+// ================= PAYMENT & PROCUREMENT RECEIPT APIS =================
+
+// Search payments by tokenNumber or receiptNumber
+app.get('/api/payments/search', (req, res) => {
+  const query = (req.query.q || req.query.token || req.query.receipt || '').toString().trim().toUpperCase();
+  if (!query) {
+    return res.status(400).json({ error: 'Search query (token or receipt number) is required' });
+  }
+
+  const cleanQuery = query.replace(/^AGRIFLOW-TOKEN-/i, '').replace(/^TOKEN-/i, '').trim();
+
+  const match = dbInMemory.payments.find(
+    (p) =>
+      p.tokenNumber.toUpperCase() === cleanQuery ||
+      p.receiptNumber.toUpperCase() === cleanQuery ||
+      p.transactionRefId.toUpperCase() === cleanQuery
+  );
+
+  if (!match) {
+    return res.status(404).json({ error: `No payment transaction found for "${query}"` });
+  }
+
+  return res.json(match);
+});
+
+// Get payment history for a farmer
+app.get('/api/payments/farmer/:farmerId', (req, res) => {
+  const farmerId = req.params.farmerId;
+  const payments = dbInMemory.payments.filter((p) => p.farmerId === farmerId || p.farmerRefId === farmerId);
+  return res.json(payments);
+});
+
+// Authorized operator records weighment and issues procurement receipt
+app.post('/api/procurement/weigh', (req, res) => {
+  const {
+    tokenNumber,
+    grossWeightQtl,
+    tareWeightQtl,
+    ratePerQtl = 2275,
+    deductions = 0,
+    qualityGrade = 'FAIR AVERAGE QUALITY (FAQ) — GRADE A',
+    moisturePercent = 11.8,
+    foreignMatterPercent = 0.8
+  } = req.body;
+
+  if (!tokenNumber) {
+    return res.status(400).json({ error: 'tokenNumber is required' });
+  }
+
+  const cleanToken = tokenNumber.replace(/^AGRIFLOW-TOKEN-/i, '').replace(/^TOKEN-/i, '').trim().toUpperCase();
+  const booking = dbInMemory.bookings.find((b) => b.tokenNumber.toUpperCase() === cleanToken);
+
+  if (!booking) {
+    return res.status(404).json({ error: `Token "${tokenNumber}" not found` });
+  }
+
+  const gross = parseFloat(grossWeightQtl) || booking.expectedQuantity + 7.0;
+  const tare = parseFloat(tareWeightQtl) || 7.0;
+  const net = Math.max(gross - tare, 0);
+  const rate = parseFloat(ratePerQtl) || 2275;
+  const deduct = parseFloat(deductions) || 0;
+  const grossAmt = Math.round(net * rate);
+  const finalAmt = Math.max(grossAmt - deduct, 0);
+
+  // Update booking
+  booking.status = 'COMPLETED';
+  booking.paymentStatus = 'PAYMENT_COMPLETED';
+  booking.expectedQuantity = net;
+
+  // Update queue
+  const queueEntry = dbInMemory.queueEntries.find((q) => q.bookingId === booking.id);
+  if (queueEntry) {
+    queueEntry.status = 'COMPLETED';
+    queueEntry.queuePosition = 0;
+    queueEntry.estimatedWaitMinutes = 0;
+    queueEntry.currentStage = 'DOCUMENTATION';
+  }
+
+  const farmer = dbInMemory.farmers.find((f) => f.id === booking.farmerId) || dbInMemory.farmers[0];
+  const user = dbInMemory.users.find((u) => u.id === farmer?.userId) || { name: 'Ramesh Gowda', phone: '+91 98765 43210' };
+  const receiptNo = `RCP-2026-${booking.tokenNumber.replace(/\D/g, '') || Math.floor(10000 + Math.random() * 90000)}`;
+  const txnId = `TXN-DBT-2026-${booking.tokenNumber.replace(/\D/g, '') || Math.floor(10000 + Math.random() * 90000)}`;
+
+  // Update or insert Payment record
+  let payment = dbInMemory.payments.find((p) => p.tokenNumber === booking.tokenNumber);
+  if (!payment) {
+    payment = {
+      id: `pay_${Date.now()}`,
+      receiptNumber: receiptNo,
+      tokenNumber: booking.tokenNumber,
+      bookingId: booking.id,
+      farmerId: farmer.id,
+      farmerName: user.name,
+      farmerRefId: farmer.farmerRefId,
+      phone: user.phone || booking.callerPhone || '+91 98765 43210',
+      crop: booking.crop,
+      grossWeightQtl: gross,
+      tareWeightQtl: tare,
+      netWeightQtl: net,
+      ratePerQtl: rate,
+      grossAmount: grossAmt,
+      deductions: deduct,
+      finalAmount: finalAmt,
+      status: 'PAID',
+      paymentMethod: 'Direct Benefit Transfer (DBT / PFMS)',
+      bankName: 'Canara Bank',
+      bankAccountMasked: 'XXXX XXXX 9021',
+      ifscCode: 'CNRB0002491',
+      transactionRefId: txnId,
+      date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      qualityGrade,
+      moisturePercent: parseFloat(moisturePercent) || 11.8,
+      foreignMatterPercent: parseFloat(foreignMatterPercent) || 0.8,
+      timeline: {
+        procurementCompleted: true,
+        amountCalculated: true,
+        paymentInitiated: true,
+        paymentProcessing: true,
+        paymentCompleted: true,
+        completedAt: `${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}, ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`
+      }
+    };
+    dbInMemory.payments.unshift(payment);
+  } else {
+    payment.grossWeightQtl = gross;
+    payment.tareWeightQtl = tare;
+    payment.netWeightQtl = net;
+    payment.ratePerQtl = rate;
+    payment.grossAmount = grossAmt;
+    payment.deductions = deduct;
+    payment.finalAmount = finalAmt;
+    payment.status = 'PAID';
+    payment.timeline.procurementCompleted = true;
+    payment.timeline.amountCalculated = true;
+    payment.timeline.paymentInitiated = true;
+    payment.timeline.paymentProcessing = true;
+    payment.timeline.paymentCompleted = true;
+    payment.timeline.completedAt = `${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}, ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+  }
+
+  // Broadcast Realtime SSE update
+  broadcastRealtimeUpdate('TOKEN_STATUS_UPDATED', {
+    tokenNumber: booking.tokenNumber,
+    status: 'COMPLETED',
+    stage: 'DOCUMENTATION',
+    paymentStatus: 'PAYMENT_COMPLETED',
+    booking,
+    payment,
+  });
+
+  // Send Mock SMS
+  const phone = user.phone || booking.callerPhone || '+91 98765 43210';
+  GovernmentIntegrationAdapter.sendMockSMS(
+    phone,
+    `Procurement Weighed & Receipt Issued! Token ${booking.tokenNumber}. Net Wt: ${net} qtl (${net * 100} kg). Amount Payable: Rs. ${finalAmt.toLocaleString()} credited to bank A/C ending in 9021. Receipt: ${receiptNo}.`
+  );
+
+  return res.json({
+    success: true,
+    message: `Weighment completed and receipt ${receiptNo} issued successfully.`,
+    receiptNumber: receiptNo,
+    payment,
+    booking,
+  });
+});
+
+// Comprehensive official procurement receipt
+app.get('/api/tokens/:tokenNumber/receipt', (req, res) => {
+  const rawToken = req.params.tokenNumber ? decodeURIComponent(req.params.tokenNumber).trim() : '';
+  let cleanToken = rawToken;
+  if (cleanToken.includes('/token/')) {
+    cleanToken = cleanToken.split('/token/')[1]?.split(/[?#/]/)[0] || cleanToken;
+  } else if (cleanToken.includes('token=')) {
+    cleanToken = cleanToken.split('token=')[1]?.split('&')[0] || cleanToken;
+  }
+
+  cleanToken = cleanToken
+    .replace(/^AGRIFLOW-TOKEN-/i, '')
+    .replace(/^AGRIFLOW-RECEIPT-/i, '')
+    .replace(/^TOKEN-/i, '')
+    .trim()
+    .toUpperCase();
+
+  if (cleanToken.includes('-RCP-')) {
+    cleanToken = cleanToken.split('-RCP-')[0].trim();
+  }
+
+  const booking = dbInMemory.bookings.find(
+    (b) =>
+      b.tokenNumber.toUpperCase() === cleanToken ||
+      b.tokenNumber.toUpperCase() === rawToken.toUpperCase() ||
+      b.qrCode.toUpperCase() === rawToken.toUpperCase()
+  );
+
+  if (!booking) {
+    return res.status(404).json({ error: `Receipt not found for token ${rawToken}` });
+  }
+
+  const farmer = dbInMemory.farmers.find((f) => f.id === booking.farmerId) || dbInMemory.farmers[0];
+  const user = dbInMemory.users.find((u) => u.id === farmer?.userId) || { name: 'Ramesh Gowda', phone: '+91 98765 43210' };
+  const centre = dbInMemory.centres.find((c) => c.id === booking.centreId) || dbInMemory.centres[0];
+  const slot = dbInMemory.slots.find((s) => s.id === booking.slotId) || dbInMemory.slots[0];
+  const payment = dbInMemory.payments.find((p) => p.tokenNumber === booking.tokenNumber);
+
+  const netWeightQtl = payment?.netWeightQtl || booking.expectedQuantity;
+  const grossWeightQtl = payment?.grossWeightQtl || (netWeightQtl + 7.0);
+  const tareWeightQtl = payment?.tareWeightQtl || 7.0;
+  const ratePerQtl = payment?.ratePerQtl || 2275;
+  const grossAmount = payment?.grossAmount || Math.round(netWeightQtl * ratePerQtl);
+  const deductions = payment?.deductions || 0;
+  const finalPayableAmount = payment?.finalAmount || Math.max(grossAmount - deductions, 0);
+
+  const rawAmountInWords = numberToIndianWords(finalPayableAmount);
+
+  return res.json({
+    government: {
+      department: 'Department of Food, Civil Supplies & Consumer Affairs',
+      kannadaDept: 'ಆಹಾರ, ನಾಗರಿಕ ಸರಬರಾಜು ಮತ್ತು ಗ್ರಾಹಕರ ವ್ಯವಹಾರಗಳ ಇಲಾಖೆ',
+      state: 'Government of Karnataka',
+      kannadaState: 'ಕರ್ನಾಟಕ ಸರ್ಕಾರ',
+      scheme: 'Minimum Support Price (MSP) Direct Procurement Operations 2026',
+    },
+    centre: {
+      id: centre.id,
+      code: centre.code,
+      name: centre.name,
+      kannadaName: centre.id === 'c7' ? 'ಕೆಂಭಾವಿ ಖರೀದಿ ಕೇಂದ್ರ' : centre.name,
+      address: `APMC Yard, ${centre.name.replace(' Procurement Centre', '')}, ${centre.district}`,
+      district: centre.district,
+      state: centre.state,
+      pincode: '585216',
+      contact: '1800-425-AGRI / 08472-234567',
+      officerInCharge: 'Suresh Patil (Procurement Officer ID: KAR-PO-7712)',
+    },
+    receiptNumber: payment?.receiptNumber || `RCP-2026-${booking.tokenNumber.replace(/\D/g, '') || '89210'}`,
+    tokenNumber: booking.tokenNumber,
+    bookingId: booking.id,
+    acknowledgementNo: booking.acknowledgementNo || `ACK-2026-${booking.tokenNumber.replace(/\D/g, '') || '89210'}`,
+    issueDate: payment?.date || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    issueTime: payment?.timestamp || '11:28 AM',
+    farmer: {
+      name: user.name,
+      farmerRefId: farmer.farmerRefId,
+      aadhaarMasked: 'XXXX-XXXX-4321',
+      mobile: user.phone || booking.callerPhone || '+91 98765 43210',
+      village: farmer.village,
+      district: farmer.district,
+      state: farmer.state,
+    },
+    tokenDetails: {
+      tokenNumber: booking.tokenNumber,
+      bookingDate: '23 Sep 2026',
+      appointmentDate: '23 Sep 2026',
+      slotWindow: `${slot.startTime} – ${slot.endTime}`,
+      centreName: centre.name,
+      centreCode: centre.code,
+      queueNumber: '#7',
+      verificationStatus: booking.status === 'COMPLETED' ? 'COMPLETED & VERIFIED' : 'ACTIVE / IN-PROCESS',
+    },
+    produce: {
+      crop: booking.crop,
+      variety: 'Fair Average Quality (FAQ) Grade A',
+      expectedQuantityQtl: booking.expectedQuantity,
+      actualWeighedQuantityQtl: netWeightQtl,
+      expectedQuantityKg: booking.expectedQuantity * 100,
+      actualWeighedQuantityKg: netWeightQtl * 100,
+      qualityGrade: payment?.qualityGrade || 'GRADE A (FAQ)',
+      moisturePercent: payment?.moisturePercent || 11.8,
+      foreignMatterPercent: payment?.foreignMatterPercent || 0.8,
+      damagedGrainsPercent: 1.2,
+      qualityApprovalCode: `QC-${centre.code.replace(/[^A-Z0-9]/gi, '')}-${booking.tokenNumber}-PASS`,
+    },
+    weightBreakdown: {
+      grossWeightKg: Math.round(grossWeightQtl * 100),
+      grossWeightQtl: grossWeightQtl,
+      tareWeightKg: Math.round(tareWeightQtl * 100),
+      tareWeightQtl: tareWeightQtl,
+      netWeightKg: Math.round(netWeightQtl * 100),
+      netWeightQtl: netWeightQtl,
+      formula: `Net Weight (${netWeightQtl} qtl) = Gross Weight (${grossWeightQtl} qtl) - Tare Weight (${tareWeightQtl} qtl)`,
+      weighbridgeScaleId: `WB-SCALE-${centre.code.replace(/[^A-Z0-9]/gi, '')}-04 (Digital NIST Synced)`,
+    },
+    financials: {
+      ratePerQtl: ratePerQtl,
+      ratePerKg: (ratePerQtl / 100).toFixed(2),
+      grossAmount: grossAmount,
+      deductions: deductions,
+      deductionReason: deductions > 0 ? 'Moisture/Foreign matter deduction' : 'NIL (Standard FAQ Grade)',
+      finalPayableAmount: finalPayableAmount,
+      finalPayableAmountInWords: rawAmountInWords,
+    },
+    payment: {
+      status: payment?.status || (booking.status === 'COMPLETED' ? 'PAID' : 'PROCESSING'),
+      paymentMethod: payment?.paymentMethod || 'Direct Benefit Transfer (DBT / PFMS)',
+      bankName: payment?.bankName || 'Canara Bank',
+      bankAccountMasked: payment?.bankAccountMasked || 'XXXX XXXX 9021',
+      ifscCode: payment?.ifscCode || 'CNRB0002491',
+      transactionRefId: payment?.transactionRefId || `TXN-DBT-2026-${booking.tokenNumber.replace(/\D/g, '') || '89210'}`,
+      disbursementDate: payment?.date || '23 Sep 2026',
+      timeline: payment?.timeline || {
+        procurementCompleted: true,
+        amountCalculated: true,
+        paymentInitiated: true,
+        paymentProcessing: true,
+        paymentCompleted: booking.status === 'COMPLETED',
+      }
+    },
+    security: {
+      qrCodeData: `AGRIFLOW-RECEIPT-${booking.tokenNumber}-${payment?.receiptNumber || 'RCP-89210'}`,
+      digitalSignatureHash: `SHA256:7c9e8d4a1b023f54817a9410${booking.tokenNumber.toLowerCase()}2026`,
+      officerSealText: `Authorized Procurement Officer — ${centre.name}`,
+      statutoryNotice: 'This is a computer-generated statutory receipt under the Karnataka Agriculture Procurement Act 2026. No physical signature required.',
     }
-  }
-  return res.status(204).send();
-});
-
-app.all('/api/telephony/webhook/step', async (req, res) => {
-  const params = { ...req.query, ...req.body } as Record<string, string | undefined>;
-  const callSid = params.CallSid || params.callSid || `call_${Date.now()}`;
-  const callerPhone = params.From || params.from || '+91 98765 43210';
-  const digits = (params.Digits || params.digits || '').trim();
-  const centreId = params.centreId || 'c7';
-
-  let session = ivrSessions.get(callSid);
-  if (!session || !digits) {
-    session = SlotEngine.startIvrSession(callerPhone, centreId);
-    ivrSessions.set(callSid, session);
-    const callRecord = recordCallState(callSid, session, 'TELEPHONY_WEBHOOK', 'in-progress');
-    broadcastRealtimeUpdate('CALL_STARTED', callRecord);
-    return res.json({ callSid, session, completed: false });
-  }
-
-  const updatedSession = SlotEngine.processIvrStep(session, digits, dbInMemory.slots);
-  ivrSessions.set(callSid, updatedSession);
-
-  if (updatedSession.step === 'COMPLETED' && updatedSession.tokenNumber) {
-    const result = await finalizeIvrBooking(updatedSession, 'TELEPHONY_WEBHOOK');
-    const callRecord = recordCallState(callSid, updatedSession, 'TELEPHONY_WEBHOOK', 'completed');
-    broadcastRealtimeUpdate('CALL_STEP', callRecord);
-    ivrSessions.delete(callSid);
-    return res.json({ callSid, session: updatedSession, completed: true, booking: result.callBooking, sms: result.smsResult });
-  }
-
-  const callRecord = recordCallState(callSid, updatedSession, 'TELEPHONY_WEBHOOK', 'in-progress');
-  broadcastRealtimeUpdate('CALL_STEP', callRecord);
-  return res.json({ callSid, session: updatedSession, completed: false });
+  });
 });
 
 // SIMULATION & DEMO CONTROLS

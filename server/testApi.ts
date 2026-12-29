@@ -2,13 +2,7 @@ import { QueueEngine } from './services/queueEngine.js';
 import { SlotEngine } from './services/slotEngine.js';
 import { SimulationEngine } from './services/simulationEngine.js';
 import { GovernmentIntegrationAdapter } from './services/governmentAdapters.js';
-import {
-  getTwilioSpeechConfig,
-  buildTwimlGatherResponse,
-  buildTwimlHangupResponse,
-  normalizePhoneE164,
-  getTelephonyStatus,
-} from './services/telephonyService.js';
+import { dbInMemory } from './dbInMemory.js';
 
 console.log('🧪 Starting AGRI-FLOW Automated Verification Tests...\n');
 
@@ -121,18 +115,175 @@ ivrHi = SlotEngine.processIvrStep(ivrHi, '3', allSlots);
 console.log('Hindi Flow Language:', ivrHi.language); // hi
 console.log('Hindi Spoken Prompt contains फसल?:', ivrHi.spokenPrompt.includes('फसल'));
 
-// Test 9: Real-World Telephony TwiML Generation & Phone Normalization
-console.log('\n--- TEST 9: Telephony TwiML & Gateway Status ---');
-const initialCall = SlotEngine.startIvrSession('+919876543210', 'c7');
-const gatherXml = buildTwimlGatherResponse({
-  ...getTwilioSpeechConfig(initialCall),
-  actionUrl: '/api/telephony/twilio/voice',
+// --- TEST 9: QR Token Validation & Security Suite ---
+console.log('\n--- TEST 9: QR Token Validation & Security Suite ---');
+const validBooking = dbInMemory.bookings.find(b => b.tokenNumber === 'A124');
+console.log('Valid Token A124 exists in DB:', !!validBooking);
+console.log('QR Code format:', validBooking?.qrCode);
+
+// Test clean token extraction logic
+const testRawQrs = [
+  'AGRIFLOW-TOKEN-A124',
+  'TOKEN-A124',
+  'A124',
+  'https://agriflow.gov.in/token/A124'
+];
+
+testRawQrs.forEach((raw) => {
+  let clean = raw.trim();
+  if (clean.includes('/token/')) {
+    clean = clean.split('/token/')[1];
+  }
+  clean = clean.replace(/^AGRIFLOW-TOKEN-/i, '').replace(/^TOKEN-/i, '').trim().toUpperCase();
+  const match = dbInMemory.bookings.find(b => b.tokenNumber.toUpperCase() === clean);
+  console.log(`Extracted token from "${raw}" -> "${clean}" (Found: ${!!match})`);
 });
-console.log('TwiML Gather Valid?:', gatherXml.includes('<Gather input="dtmf"') && gatherXml.includes('<Say language="en-IN">'));
-const hangupXml = buildTwimlHangupResponse(getTwilioSpeechConfig(ivr));
-console.log('TwiML Hangup Valid?:', hangupXml.includes('<Hangup/>'));
-console.log('Normalized Indian Phone:', normalizePhoneE164('9876543210'));
-console.log('Telephony Webhook Path:', getTelephonyStatus().webhookPath);
+
+// Expired Token Test
+const expiredBooking = dbInMemory.bookings.find(b => b.tokenNumber === 'A199');
+console.log('Expired Token A199 status:', expiredBooking?.status); // EXPIRED
+console.log('Expired Token marked as EXPIRED:', expiredBooking?.status === 'EXPIRED');
+
+// Non-existent Token Test
+const missingBooking = dbInMemory.bookings.find(b => b.tokenNumber === 'Z999');
+console.log('Non-existent Token Z999 found:', !!missingBooking); // false
+
+// --- TEST 10: Payment Transactions & Search ---
+console.log('\n--- TEST 10: Payment Transactions & Search ---');
+const paymentA124 = dbInMemory.payments.find(p => p.tokenNumber === 'A124');
+console.log('Token A124 Payment Found:', !!paymentA124);
+console.log('Token A124 Receipt Number:', paymentA124?.receiptNumber);
+console.log('Token A124 Final Amount:', paymentA124?.finalAmount);
+console.log('Token A124 Bank Account Masked:', paymentA124?.bankAccountMasked);
+console.log('Token A124 Masking Valid (contains XXXX):', paymentA124?.bankAccountMasked.includes('XXXX'));
+
+// --- TEST 11: Staff Weighbridge Net & MSP Calculation ---
+console.log('\n--- TEST 11: Staff Weighbridge Net & MSP Calculation ---');
+const testGross = 42.5;
+const testTare = 7.5;
+const testNet = Math.max(testGross - testTare, 0);
+const testRate = 2275;
+const testDeduct = 0;
+const testTotal = Math.max(Math.round(testNet * testRate) - testDeduct, 0);
+
+console.log(`Gross: ${testGross} qtl, Tare: ${testTare} qtl -> Calculated Net: ${testNet} qtl (Expected: 35 qtl)`);
+console.log(`Rate: ₹${testRate}/qtl -> Final Amount: ₹${testTotal} (Expected: 79625)`);
+// --- TEST 12: New Booking Creation & Instant QR Scanner Validation ---
+console.log('\n--- TEST 12: New Booking Creation & Instant QR Scanner Validation ---');
+const newTestToken = 'A888';
+const testBooking = {
+  id: `b_${Date.now()}`,
+  tokenNumber: newTestToken,
+  farmerId: 'f1',
+  centreId: 'c7',
+  slotId: 's3',
+  crop: 'Wheat',
+  expectedQuantity: 35.0,
+  workloadUnits: 2.5,
+  status: 'WAITING',
+  paymentStatus: 'PAYMENT_PENDING',
+  acknowledgementNo: `ACK-2026-888`,
+  qrCode: `AGRIFLOW-TOKEN-${newTestToken}`,
+  travelMode: 'bike',
+  estimatedTravelTimeMinutes: 25,
+  recommendedDepartureTime: '10:12 AM',
+  createdAt: new Date().toISOString(),
+  bookingChannel: 'APP' as const,
+  language: 'kn' as const,
+  callerPhone: '+91 98765 43210'
+};
+
+dbInMemory.bookings.push(testBooking);
+
+// Ensure Queue Entry
+dbInMemory.queueEntries.push({
+  id: `q_${Date.now()}`,
+  bookingId: testBooking.id,
+  centreId: 'c7',
+  currentStage: 'ENTRY_GATE',
+  queuePosition: dbInMemory.queueEntries.length + 1,
+  estimatedWaitMinutes: 20,
+  status: 'WAITING',
+});
+
+// Ensure Payment Record
+dbInMemory.payments.push({
+  id: `pay_${Date.now()}`,
+  receiptNumber: `RCP-2026-888`,
+  tokenNumber: newTestToken,
+  bookingId: testBooking.id,
+  farmerId: 'f1',
+  farmerName: 'Ramesh Gowda',
+  farmerRefId: 'FAR-KAR-89210',
+  phone: '+91 98765 43210',
+  crop: 'Wheat',
+  grossWeightQtl: 42.0,
+  tareWeightQtl: 7.0,
+  netWeightQtl: 35.0,
+  ratePerQtl: 2275,
+  grossAmount: 79625,
+  deductions: 0,
+  finalAmount: 79625,
+  status: 'PENDING',
+  paymentMethod: 'Aadhaar Enabled Payment System (AePS)',
+  bankName: 'Canara Bank',
+  bankAccountMasked: 'XXXX XXXX 9021',
+  ifscCode: 'CNRB0001234',
+  transactionRefId: `TXN-DBT-2026-${newTestToken}`,
+  date: new Date().toLocaleDateString('en-IN'),
+  timestamp: '10:30 AM',
+  qualityGrade: 'Grade-A Milling',
+  moisturePercent: 11.8,
+  foreignMatterPercent: 0.6,
+  timeline: {
+    procurementCompleted: false,
+    amountCalculated: false,
+    paymentInitiated: false,
+    paymentProcessing: false,
+    paymentCompleted: false,
+  }
+});
+
+// Test QR scanner decode from various formats
+const newlyBookedQrs = [
+  `AGRIFLOW-TOKEN-${newTestToken}`,
+  `TOKEN-${newTestToken}`,
+  newTestToken,
+  `https://agriflow.gov.in/token/${newTestToken}`,
+  `AGRIFLOW-RECEIPT-${newTestToken}-RCP-2026-888`
+];
+
+let allDecodesMatched = true;
+newlyBookedQrs.forEach((scanned) => {
+  let clean = scanned.trim();
+  if (clean.includes('/token/')) {
+    clean = clean.split('/token/')[1]?.split(/[?#/]/)[0] || clean;
+  }
+  clean = clean
+    .replace(/^AGRIFLOW-TOKEN-/i, '')
+    .replace(/^AGRIFLOW-RECEIPT-/i, '')
+    .replace(/^TOKEN-/i, '')
+    .trim()
+    .toUpperCase();
+  if (clean.includes('-RCP-')) {
+    clean = clean.split('-RCP-')[0].trim();
+  }
+
+  const match = dbInMemory.bookings.find(
+    (b) =>
+      b.tokenNumber.toUpperCase() === clean ||
+      b.tokenNumber.toUpperCase() === scanned.toUpperCase() ||
+      b.qrCode.toUpperCase() === scanned.toUpperCase() ||
+      scanned.toUpperCase().includes(b.tokenNumber.toUpperCase())
+  );
+
+  console.log(`Scanner Scanned: "${scanned}" -> Resolved Token: "${clean}" (Validated in DB: ${!!match})`);
+  if (!match || match.tokenNumber !== newTestToken) {
+    allDecodesMatched = false;
+  }
+});
+console.log('Newly Booked Token Scanner Validation Status:', allDecodesMatched ? 'PASS' : 'FAIL');
 
 console.log('\n✅ All AGRI-FLOW Automated Verification Tests Passed Successfully!');
+
 

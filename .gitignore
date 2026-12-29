@@ -10,10 +10,13 @@ lerna-debug.log*
 # Environment secrets
 .env
 .env.*.local
+*.zip
 
 node_modules
 dist
+.dist
 dist-ssr
+kaamsaathi_archive
 *.local
 
 # Editor directories and files
