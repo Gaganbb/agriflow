@@ -216,7 +216,7 @@ export function App() {
         />
 
         <footer className="border-t border-slate-200 dark:border-[#26334d] py-6 text-center text-xs text-slate-500 dark:text-slate-400 font-mono print:hidden">
-          AGRI-FLOW — Smart Agricultural Procurement Flow Optimization Platform (SIH 26032)
+          AGRI-FLOW — Smart Agricultural Procurement Flow Optimization Platform
         </footer>
       </div>
     </ThemeProvider>
