@@ -48,7 +48,7 @@ export const DemoControlPanel: React.FC = () => {
           <div>
             <div className="flex items-center gap-2 mb-1">
               <span className="bg-amber-100 dark:bg-amber-900/80 text-amber-900 dark:text-amber-300 text-xs px-2.5 py-0.5 rounded font-mono font-bold border border-amber-300 dark:border-amber-700">
-                SIH PRESENTATION HERO DEMO MODE
+                PRESENTATION HERO DEMO MODE
               </span>
               <span className="bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-400 text-xs px-2.5 py-0.5 rounded font-mono border border-emerald-300 dark:border-emerald-800">
                 URL: /demo
@@ -56,7 +56,7 @@ export const DemoControlPanel: React.FC = () => {
             </div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white font-mono">HERO SCENARIO CONTROL PANEL</h1>
             <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Execute live 5-minute SIH demonstration script showing bottleneck detection, simulation, and leave-home intelligence
+              Execute live 5-minute demonstration script showing bottleneck detection, simulation, and leave-home intelligence
             </p>
           </div>
 

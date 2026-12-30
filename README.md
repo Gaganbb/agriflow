@@ -7,7 +7,7 @@
 
 ## Executive Overview
 
-**AGRI-FLOW** is a real-time operating system for agricultural procurement centres developed to solve **SIH Problem Statement 26032**. 
+**AGRI-FLOW** is a real-time operating system for agricultural procurement centres designed to streamline farmer arrivals and centre throughput. 
 
 Traditional agricultural procurement systems rely on static token-based queues where farmers must travel early and wait physically at congested procurement yards without visibility into live processing delays, station bottlenecks, or equipment breakdowns.
 
@@ -51,11 +51,11 @@ AGRI-FLOW is designed as an **integration-first operational layer** on top of ex
 | **Farmer** | Switcher in Navbar | `farmer@demo.com` / `password123` | Token A124, Virtual Waiting Room, Leave-home time, Capacity slot booker, Procurement timeline |
 | **Centre Operator** | Switcher in Navbar | `operator@demo.com` / `password123` | Station queue manager, Quality grading modal, Digital weighbridge scale mock, Offline mode |
 | **District Admin** | Switcher in Navbar | `admin@demo.com` / `password123` | 20 Karnataka centres map heatmap, Bottleneck radar, 2D digital twin, What-if simulator, Replay |
-| **Hero Demo Mode** | `/demo` | N/A | Interactive SIH presentation triggers (`[Quality Fail]`, `[Deploy Inspector]`, `[Reroute Farmers]`) |
+| **Hero Demo Mode** | `/demo` | N/A | Interactive presentation triggers (`[Quality Fail]`, `[Deploy Inspector]`, `[Reroute Farmers]`) |
 
 ---
 
-## SIH 5-Minute Hero Scenario Execution Guide
+## 5-Minute Hero Scenario Execution Guide
 
 1. Navigate to `/demo` via the top-right **`/demo Hero Lab`** button.
 2. Observe initial state: Kembhavi Procurement Centre (`CENTRE-07`), Queue: 48 farmers, Baseline ETA: ~165 mins.

@@ -62,9 +62,6 @@ export const Navbar: React.FC<NavbarProps> = ({
               <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white font-mono">
                 AGRI<span className="text-emerald-600 dark:text-emerald-400">-FLOW</span>
               </h1>
-              <span className="bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400 text-[10px] px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 font-bold uppercase font-mono">
-                SIH 26032
-              </span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium hidden sm:block">
               Smart Mandi Procurement &amp; Queue Portal
